@@ -6,6 +6,37 @@ gates, [TODO](../TODO.md) owns selected work, and [CURRENT_STATE](CURRENT_STATE.
 owns selected operational pointers. Do not execute an old continuation order
 solely because it appears in this log.
 
+### 2026-12-08 — Retire the Hetzner server; clean up before a Rust rebuild
+
+**Server and alerts off.** The user directed turning off everything related to
+the Hetzner server and the alerts. Disabled on the home box: the server
+dead-man (the only Telegram sender), the FA archive pull, the StockTwits push,
+and the FA health and monthly timers (both depended on the server). The
+server had been unreachable for 49 hourly checks and its SSH host key had
+changed; it was not logged into and is left for the user to power off or
+delete in the Hetzner console. Rejected: accepting the new host key to stop
+jobs on the server.
+
+**Rust rebuild, FA first.** The user decided to rebuild the core in Rust in a
+new folder, starting with FA, and to move all data collection to the home box.
+The kickoff prompt ([RUST_REBUILD_KICKOFF_20261122](specs/RUST_REBUILD_KICKOFF_20261122.md))
+was revised accordingly. Rejected: rewriting this repo in place, since the live
+jobs run from it and parity checks need it unchanged.
+
+**Cleanup first (user choice: remove + restructure).** Uncommitted V6/V7 work
+was committed as an unreviewed snapshot (`666cff2`) and tagged
+`pre-cleanup-20261208`. Code that no scheduled job or kept research reaches
+was removed (896 modules, ~121k lines, with their tests and units); kept are
+the six live jobs, the UV1–UV3 runners, the V8 builders, the session calendar
+and the dependency-graph tools. Shared UV and V8 code moved out of `scripts/`
+into `nn_meta/` verbatim, checked bit-identical against the frozen UV1 trades
+and UV2/UV3 outputs. The HealysAutomation checkout was trimmed to FA on
+branch `ops/fa-trim-20261208` (tag `fa-pre-cleanup-20261208`). Docs, specs,
+validation evidence, model artifacts and data were not removed. Left as is:
+the paper job still loads `scripts/build_v8_sec.py` by file path, because
+both files carry the SEC contact e-mail in a User-Agent and moving it
+properly means reading the contact from an env var the user sets.
+
 ### 2026-10-02 — V7-only priority; finish gate 7-3 first
 
 At session close the user selected finishing 7-3 as the immediate priority and

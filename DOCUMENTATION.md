@@ -7,9 +7,9 @@ runtimes and dated observations. Do not add running-job status blocks here.
 
 ## Environment
 
-- Work on `main` in the shared research checkout. Research, the frozen V6
-  checkout, FA automation and the Hetzner deployment are separate surfaces;
-  their selected paths and purposes are in CURRENT_STATE.
+- Work on `main` in the shared research checkout. Research and the FA
+  automation checkout (HealysAutomation) are separate surfaces; their paths
+  and purposes are in CURRENT_STATE. The Hetzner server is retired.
 - Use `./venv/bin/python` explicitly. The project environment is Python 3.12;
   the system Python is not the project interpreter. Install runtime packages
   from the project requirements; pytest is installed separately.
@@ -223,9 +223,8 @@ by information/label availability and preserve predeclared comparisons.
 
 ## Operations and recovery
 
-- **Server deployment:** use the deploy-key `git pull` workflow, never `scp`.
-  Verify the specific checkout/revision and installed units. A main-branch push
-  does not prove that the server has deployed it.
+- **Deployment:** jobs run from this checkout on the home box; a commit takes
+  effect at the next scheduled run. Verify installed units and actual outputs.
 - **V6 paper:** use the [activation runbook](docs/reviews/2026-09-27-v6-alpaca-activation.md)
   for service controls and recovery. A provider price-vintage error requires a
   new validated input snapshot; a same-date refresh may simply reuse the existing
@@ -252,8 +251,8 @@ by information/label availability and preserve predeclared comparisons.
   preserve their parents; research acceptance does not deploy a model. See the
   [current contract](docs/specs/AI_INCUBATOR.md).
 - **FA:** the automation checkout owns deployed collection/evaluation receipts.
-  Local skipped collectors may be covered by server/archive transfer; check the
-  complete configured route. Daily capture does not imply a new monthly cohort.
+  Collectors that ran on the retired server (news, Reddit, EDGAR) and the
+  StockTwits push have stopped; see CURRENT_STATE. Daily capture does not imply a new monthly cohort.
 - **Long-running work:** distinguish persistent installed units from transient
   services and the optional reboot dispatcher. Inspect actual installation
   before claiming restart coverage. Keep home auto-suspend disabled while jobs

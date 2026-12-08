@@ -1,4 +1,21 @@
-# TODO — next: model the user's own market view (V9 closed, no edge)
+# TODO — now: Rust rebuild (FA first); earlier phases below are on hold
+
+## NOW — Rust rebuild (user direction 2026-12-08)
+
+- [x] Turn off everything tied to the Hetzner server and the alerts (2026-12-08).
+- [x] Pre-Rust cleanup of this repo and the FA checkout; fix the UV1 forward log and
+  V8 reconcile failures found on the way ([DECISIONS](docs/DECISIONS.md)).
+- [ ] User: push `main`, branch `ops/fa-trim-20261208` and both tags (the session
+  could not push); power off or delete the Hetzner server in its console.
+- [ ] User decision: restart Reddit/StockTwits collection on the home box as a Python
+  stopgap (those sources cannot be backfilled) while the Rust version is built.
+- [ ] Install Rust (`sudo pacman -S rustup && rustup default stable`, `uv tool install maturin`),
+  create `~/Coding/healylabs-rs`, start a session there with the
+  [kickoff prompt](docs/specs/RUST_REBUILD_KICKOFF_20261122.md).
+- [ ] Optional: move the SEC contact e-mail out of the V8 scripts into an env var
+  (`SEC_USER_AGENT`) the user sets, then load `build_v8_sec` as a module.
+
+## On hold — model the user's own market view (V9 closed, no edge)
 
 ## NEXT — the user's market view (Monday 2026-10-12)
 
@@ -31,7 +48,7 @@ worker pools and vectorized code by default.
 ## OEE — Options Earnings Expert
 
 - [x] **OEE-0:** event table — 1,354 earnings 8-Ks, 1,330 usable (2026-10-08;
-  [state](docs/CURRENT_STATE.md#v9-plan-october-8)). Coverage only.
+  [state](handoff-history/CURRENT_STATE-2026-12-08-before-pre-rust-cleanup.md#v9-plan-october-8)). Coverage only.
 - [x] **OEE-1:** pre-registration approved by the user and frozen 2026-10-08:
   [V9_OEE1_PREREG_20261008.json](docs/specs/V9_OEE1_PREREG_20261008.json) (8 variants).
 - [x] **OEE-2:** FAIL, all 8 variants (2026-10-08;
@@ -49,7 +66,7 @@ worker pools and vectorized code by default.
   bars with volume/trades, indicative snapshots); OI recorder timer running from
   2026-10-08 (08:00 and 18:00 ET).
 - [x] **OVE-1:** flow + dark-pool table, coverage only (2026-10-08;
-  [state](docs/CURRENT_STATE.md#v9-plan-october-8)).
+  [state](handoff-history/CURRENT_STATE-2026-12-08-before-pre-rust-cleanup.md#v9-plan-october-8)).
 - [x] **OVE-2:** pre-registration approved and frozen: [V9_OVE2_PREREG_20261008.json](docs/specs/V9_OVE2_PREREG_20261008.json) (9 variants).
 - [x] **OVE-3:** FAIL, 9 variants (2026-10-08; [EXPERIMENTS](docs/EXPERIMENTS.md)). Near-miss B1
   (DIX long, t 2.48, Holm 0.061) is market beta: −0.12% vs the equal-weight universe.
@@ -60,7 +77,7 @@ worker pools and vectorized code by default.
 ## ALT — alternative data for earnings direction (user direction 2026-10-08)
 
 Notes and source survey: [V9 findings and alt-data plan](docs/reviews/2026-10-08-v9-findings-and-alt-data.md).
-- [x] **ALT-0:** per-event features built, coverage only (2026-10-08; [state](docs/CURRENT_STATE.md#v9-plan-october-8)).
+- [x] **ALT-0:** per-event features built, coverage only (2026-10-08; [state](handoff-history/CURRENT_STATE-2026-12-08-before-pre-rust-cleanup.md#v9-plan-october-8)).
   To do: extend news/insider/Wikipedia through 2026-09 for a 2026 confirmation; Alpha Vantage pull.
 - [x] **ALT-1:** pre-registration approved and frozen: [V9_ALT1_PREREG_20261008.json](docs/specs/V9_ALT1_PREREG_20261008.json).
 - [x] **ALT-2:** FAIL, 8 variants; direction accuracy 46.8–49.7% (2026-10-08; [EXPERIMENTS](docs/EXPERIMENTS.md)).

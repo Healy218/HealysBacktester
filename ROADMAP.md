@@ -5,7 +5,13 @@ of options-trading model artifacts and specialist researchers. Progress means
 completed, reproducible milestones and measured outcomes. The end goal remains
 open-ended; each selected phase has bounded requirements and an exit condition.
 
-**Selected work: [V9 — options experts](#v9--options-experts-oee-and-ove), OEE first.**
+**Selected work (2026-12-08): Rust rebuild, FA first, all data collection on the
+home box.** [Kickoff prompt](docs/specs/RUST_REBUILD_KICKOFF_20261122.md),
+[decision](docs/DECISIONS.md). The Hetzner server is retired and this repo was
+trimmed to the live jobs and the UV/V8 reference code; the sections below are
+the previous selection and its history.
+
+**Previously selected: [V9 — options experts](#v9--options-experts-oee-and-ove), OEE first.**
 October 8 user direction: options-native, short-term, high-risk/high-reward trading
 with fractional-Kelly sizing and 10–20% downside caps. V8 is complete: its one confirmed
 edge (H1 earnings drift, long-only) runs as a paper forward test (stock + call per
@@ -52,11 +58,11 @@ results, measured 0–15 DTE spreads, Kelly only from out-of-sample statistics.
 
 | Gate | Deliverable | Status |
 |---|---|---|
-| **OEE-0 — Earnings event table** | Per earnings release: pre/post option prices, implied move, IV run-up, skew, realized move; coverage only | Done 2026-10-08 (1,330 usable events; [state](docs/CURRENT_STATE.md#v9-plan-october-8)) |
+| **OEE-0 — Earnings event table** | Per earnings release: pre/post option prices, implied move, IV run-up, skew, realized move; coverage only | Done 2026-10-08 (1,330 usable events; [state](handoff-history/CURRENT_STATE-2026-12-08-before-pre-rust-cleanup.md#v9-plan-october-8)) |
 | **OEE-1 — Pre-registration** | Direction score (FA/TA/skew), IV run-up vs move size (user's observation), cheap implied move; user sign-off | Frozen 2026-10-08 ([prereg](docs/specs/V9_OEE1_PREREG_20261008.json)) |
 | **OEE-2 — Walk-forward + 2026 confirmation** | Dev 2022-03 → 2025-12, six folds, pass rules, 1.5× costs | FAIL 2026-10-08, all 8 ATM variants; OTM follow-up OEE-H4 FAIL, 13 variants; FA+TA agreement OEE-J FAIL, 6 ([EXPERIMENTS](docs/EXPERIMENTS.md)) |
 | **OEE-3 — Paper with Kelly** | Forward test with half-Kelly and drawdown brake | Not reached |
-| **OVE-0 — Live-data check + OI recorder** | Free per-contract volume/OI going forward; daily open-interest capture | Done 2026-10-08; recorder running ([state](docs/CURRENT_STATE.md#v9-plan-october-8)) |
+| **OVE-0 — Live-data check + OI recorder** | Free per-contract volume/OI going forward; daily open-interest capture | Done 2026-10-08; recorder running ([state](handoff-history/CURRENT_STATE-2026-12-08-before-pre-rust-cleanup.md#v9-plan-october-8)) |
 | **OVE-1..3 — Flow + dark pool** | Noise-filtered unusual options buying; DIX-direction off-exchange flow; pre-registered walk-forward | OVE-1 data done; OVE-3 FAIL 2026-10-08, 9 variants ([EXPERIMENTS](docs/EXPERIMENTS.md)) |
 | **OVE-4 — Paper** | Forward test | After a pass |
 
@@ -179,7 +185,7 @@ Retained, paused predecessor. The seven steps keep their existing scope and orde
 7-1/7-2 remain complete and 7-3 remains open. ETFE selection does not resume V7.
 Partial later-stage implementation is preserved.
 Technical scope and accepted amendments are indexed in
-[CURRENT_STATE](docs/CURRENT_STATE.md#v7-scope-and-selected-inputs).
+[CURRENT_STATE](handoff-history/CURRENT_STATE-2026-12-08-before-pre-rust-cleanup.md#v7-scope-and-selected-inputs).
 
 | Step | Status | Deliverable and condition for completion | Evidence / dependency |
 | --- | --- | --- | --- |

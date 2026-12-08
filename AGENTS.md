@@ -79,5 +79,6 @@ V7 state-page path are navigation pointers, not independent authorities.
 - `NN_META_POOL` selects both the strategy pool and artifact namespace. Verify
   the intended runtime manifest/configuration before using a launcher.
 - Secrets remain in the untracked root `.env`; never print or commit them.
-- Deploy server changes by `git pull` over the deploy key, never `scp`.
-  Preserve isolation between research, paper accounts and live experts.
+- There is no remote server (Hetzner retired 2026-12-08); every job runs on
+  the home box. Preserve isolation between research, paper accounts and live
+  experts.

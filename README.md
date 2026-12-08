@@ -41,15 +41,19 @@ a paper deployment and demonstrated trading performance are distinct results.
 
 ## Components
 
+Trimmed 2026-12-08 ahead of a Rust rebuild: only code that the scheduled jobs
+or the kept UV/V8 research reach remains. Everything removed is recoverable
+from tag `pre-cleanup-20261208`. See [CURRENT_STATE](docs/CURRENT_STATE.md).
+
 | Component | Responsibility |
 | --- | --- |
-| `v3/`, `options/`, data capture tooling | Historical market data, option evidence and execution inputs |
-| `signals/`, `indicators/`, `scanner/`, `portfolio/` | Strategy proposals, indicator research and vectorbt equity sweeps |
-| `nn_meta/`, `nn_options_signal/` | Feature/dataset construction, model training and chronological evaluation |
-| `nn_meta/live/`, `integrations/alpaca_paper/` | Expert operation, paper execution, broker reconciliation and risk checks |
-| `incubator/` | Continual research data, model updates, evaluation and immutable candidate freezes |
-| `fa/` | Social/news/filing/fundamental collection, discovery and contextual research |
-| `scripts/`, `deploy/`, `tests/` | Reproducible operations, scheduling, recovery and verification |
+| `scripts/` | Job entry points (UV1 forward log, V8 H1 paper, V9 recorders), frozen UV1–UV3 runners, V8 builders, code-map tools |
+| `nn_meta/` | Shared UV1/UV2 code, V8 universe/signals/paper logic, session calendar, configuration |
+| `v3/`, `signals/`, `indicators/`, `options/`, `nn_options_signal/` | TradingView indicator ports and option-contract helpers used by V8 |
+| `deploy/systemd/`, `dvc.yaml` | The six job units; lineage of the live pipelines |
+| `tests/` | Regression tests for the kept code |
+
+The FA pipeline lives in the HealysAutomation checkout (see CURRENT_STATE).
 
 Future specialists, combinations and sizing research follow the dependencies
 in the roadmap. Their existence does not make them prerequisites for every
