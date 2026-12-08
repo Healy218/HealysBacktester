@@ -1,0 +1,161 @@
+# Data-lineage map of the live and recent pipelines, for `dvc dag` only.
+#
+# Every stage is frozen: `dvc repro` skips it, so nothing here can rerun a frozen
+# single-shot experiment or place a paper order. Outputs use cache: false and
+# persist: true, so DVC never copies, hashes into .dvc/cache, or deletes the data.
+# Paths come from each script's own constants (read 2026-11-22). The full-repo
+# import/data map is scripts/build_dependency_graph.py; this file covers only
+# the stages listed below.
+#
+#   dvc dag            # text graph
+#   dvc dag --dot | dot -Tsvg > outputs/dependency_graph/dvc_dag.svg
+
+stages:
+  # ---------------- UV1 -> UV2 -> UV3 intraday timing tests (2026-10-11) ----------------
+  uv1_fetch:
+    desc: SIP 1-min SPY/QQQ bars, 0DTE contracts and 11:30-13:36 ET option bars from Alpaca
+    cmd: ./venv/bin/python scripts/run_uv1_midday_fade.py fetch
+    frozen: true
+    deps:
+      - scripts/run_uv1_midday_fade.py
+    outs:
+      - nn_meta/data_cache_uv1/stock: {cache: false, persist: true}
+      - nn_meta/data_cache_uv1/contracts: {cache: false, persist: true}
+      - nn_meta/data_cache_uv1/option_bars: {cache: false, persist: true}
+
+  uv1_run:
+    desc: UV1 midday fade, 48 pre-registered variants (single-shot; FAIL)
+    cmd: ./venv/bin/python scripts/run_uv1_midday_fade.py run
+    frozen: true
+    deps:
+      - scripts/run_uv1_midday_fade.py
+      - docs/specs/UV1_MIDDAY_FADE_PREREG_20261011.json
+      - nn_meta/data_cache_uv1/stock
+      - nn_meta/data_cache_uv1/contracts
+      - nn_meta/data_cache_uv1/option_bars
+    outs:
+      - nn_meta/validation/uv1-midday-fade-20261011-r0: {cache: false, persist: true}
+
+  uv2_fetch:
+    desc: Full-day 1-min stock and option bars for the hour scan
+    cmd: ./venv/bin/python scripts/run_uv2_hour_scan.py fetch
+    frozen: true
+    deps:
+      - scripts/run_uv2_hour_scan.py
+      - scripts/run_uv1_midday_fade.py
+      - nn_meta/data_cache_uv1/contracts
+    outs:
+      - nn_meta/data_cache_uv1/stock_full: {cache: false, persist: true}
+      - nn_meta/data_cache_uv1/option_bars_full: {cache: false, persist: true}
+
+  uv2_run:
+    desc: UV2 every-minute scan, 30,240 cells, permutation null (single-shot; FAIL)
+    cmd: ./venv/bin/python scripts/run_uv2_hour_scan.py run
+    frozen: true
+    deps:
+      - scripts/run_uv2_hour_scan.py
+      - docs/specs/UV2_HOUR_SCAN_PREREG_20261011.json
+      - nn_meta/data_cache_uv1/stock_full
+      - nn_meta/data_cache_uv1/option_bars_full
+    outs:
+      - nn_meta/validation/uv2-hour-scan-20261011-r0: {cache: false, persist: true}
+
+  uv3_run:
+    desc: UV3 full grid of buckets x stops x targets x holds (single-shot; FAIL)
+    cmd: ./venv/bin/python scripts/run_uv3_full_grid.py run
+    frozen: true
+    deps:
+      - scripts/run_uv3_full_grid.py
+      - scripts/run_uv2_hour_scan.py
+      - docs/specs/UV3_FULL_GRID_PREREG_20261011.json
+      - nn_meta/data_cache_uv1/stock_full
+      - nn_meta/data_cache_uv1/option_bars_full
+    outs:
+      - nn_meta/validation/uv3-full-grid-20261011-r0: {cache: false, persist: true}
+
+  uv1_forward:
+    desc: Daily no-order forward log of the 10:30 CT rule (healys-uv1-forward.timer)
+    cmd: ./venv/bin/python scripts/record_uv1_forward.py
+    frozen: true
+    deps:
+      - scripts/record_uv1_forward.py
+      - scripts/run_uv1_midday_fade.py
+    outs:
+      - nn_meta/data_cache_uv1/forward: {cache: false, persist: true}
+
+  # ---------------- V8 point-in-time universe, events and H1 paper test ----------------
+  v8_pit:
+    desc: Point-in-time universe membership and SIC codes (V8 pool)
+    cmd: ./venv/bin/python scripts/build_v8_universe_pit.py --stage report
+    frozen: true
+    deps:
+      - scripts/build_v8_universe_pit.py
+    outs:
+      - nn_meta/validation/v8-pit-20261007-r0: {cache: false, persist: true}
+
+  v8_bars:
+    desc: Daily bars for the point-in-time universe
+    cmd: ./venv/bin/python scripts/build_v8_bars.py
+    frozen: true
+    deps:
+      - scripts/build_v8_bars.py
+      - nn_meta/validation/v8-pit-20261007-r0
+    outs:
+      - nn_meta/validation/v8-data-20261008-r0: {cache: false, persist: true}
+
+  v8_sec:
+    desc: As-filed SEC XBRL facts and earnings 8-Ks for the pool
+    cmd: ./venv/bin/python scripts/build_v8_sec.py
+    frozen: true
+    deps:
+      - scripts/build_v8_sec.py
+      - docs/specs/V8_POOL_PIT2021_20261007.json
+      - nn_meta/validation/v8-pit-20261007-r0/sic.json
+    outs:
+      - nn_meta/validation/v8-events-20261008-r0/sec: {cache: false, persist: true}
+
+  v8_events:
+    desc: Event hypotheses H1-Hn (earnings drift passed the 2026 holdout in stock form)
+    cmd: ./venv/bin/python scripts/build_v8_events.py
+    frozen: true
+    deps:
+      - scripts/build_v8_events.py
+      - docs/specs/V8_POOL_PIT2021_20261007.json
+      - nn_meta/validation/v8-data-20261008-r0
+      - nn_meta/validation/v8-pit-20261007-r0/sic.json
+      - nn_meta/validation/v8-events-20261008-r0/sec
+    outs:
+      - nn_meta/validation/v8-events-20261008-r0/report.json: {cache: false, persist: true}
+
+  v8_h1_paper:
+    desc: H1 paper test in "stonks bot 2"; timers run signals 09:45, trade 10:31, reconcile 16:20 ET (places paper orders)
+    cmd: ./venv/bin/python scripts/run_v8_h1_paper.py status
+    frozen: true
+    deps:
+      - scripts/run_v8_h1_paper.py
+      - docs/specs/V8_POOL_PIT2021_20261007.json
+      - nn_meta/validation/v8-pit-20261007-r0/sic.json
+      - nn_meta/validation/v8-events-20261008-r0/sec
+    outs:
+      - nn_meta/validation/v8-paper-h1: {cache: false, persist: true}
+
+  # ---------------- V9 recorders ----------------
+  v9_open_interest:
+    desc: Twice-daily option open-interest snapshots (healys-v9-oi-recorder.timer)
+    cmd: ./venv/bin/python scripts/record_v9_open_interest.py
+    frozen: true
+    deps:
+      - scripts/record_v9_open_interest.py
+      - docs/specs/V8_POOL_PIT2021_20261007.json
+    outs:
+      - nn_meta/data_cache_v9/open_interest: {cache: false, persist: true}
+
+  v9_alphavantage:
+    desc: Alpha Vantage earnings consensus pull (healys-v9-alphavantage.timer)
+    cmd: ./venv/bin/python scripts/fetch_v9_alphavantage.py
+    frozen: true
+    deps:
+      - scripts/fetch_v9_alphavantage.py
+      - docs/specs/V8_POOL_PIT2021_20261007.json
+    outs:
+      - nn_meta/data_cache_v9/alphavantage: {cache: false, persist: true}

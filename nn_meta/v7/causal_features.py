@@ -111,13 +111,17 @@ class CausalFeatures:
         width = min(batch_columns, working_bytes//max(1, len(index)*40))
         if width < 1:
             raise ValueError('Working budget cannot hold one full-history signal column')
+        # A causal epoch's bars and context are immutable. Keep each legacy
+        # strategy's sweep across all bounded variant batches for that epoch;
+        # otherwise the same indicator family is recomputed once per batch.
+        epoch_strategy_cache = {}
         for offset in range(0, len(variants), width):
             chosen = variants[offset:offset+width]
             ids = [v['variant_id'] for v in chosen]
             channels = [pd.DataFrame(False, index=index, columns=ids) for _ in range(4)]
             seen = np.zeros(len(index), dtype=bool)
             aliases = {SOURCE_METADATA[v['strategy']]['alias'] for v in chosen if v['strategy'] in SOURCE_METADATA}
-            for _, _, minute, bars, observed in self._views():
+            for epoch_start, epoch_end, minute, bars, observed in self._views():
                 sources = None
                 if aliases:
                     context = chart_context(bars, minute, self.calendar, self.minutes)
@@ -127,8 +131,10 @@ class CausalFeatures:
                     raise ValueError('Duplicate or foreign causal epoch observations')
                 seen[positions] = True
                 covered = []
+                strategy_cache = epoch_strategy_cache.setdefault((epoch_start, epoch_end), {})
                 for records, values in signal_batches(bars, chosen, sources=sources,
-                                      batch_columns=width, working_bytes=working_bytes):
+                                      batch_columns=width, working_bytes=working_bytes,
+                                      strategy_cache=strategy_cache):
                     columns = [v['variant_id'] for v in records]
                     covered.extend(columns)
                     for destination, source in zip(channels, values):

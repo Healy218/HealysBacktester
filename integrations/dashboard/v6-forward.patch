@@ -1,0 +1,1152 @@
+--- /dev/null
++++ b/dashboard/publisher/v6_forward.py
+@@ -0,0 +1,200 @@
++"""Read-only paper-ledger projection and append-only sampled operating evidence.
++
++Stdlib only. Does not import the trading runtime, retrieve prices, send notices,
++or change source databases. Journal writes use a separately configured path.
++"""
++from contextlib import closing
++from datetime import datetime, timezone
++import hashlib
++import json
++import math
++from pathlib import Path
++import sqlite3
++from zoneinfo import ZoneInfo
++
++
++def read(path):
++    with Path(path).open("rb") as stream:
++        raw = stream.read(1_000_001)
++    if len(raw) > 1_000_000:
++        raise ValueError("Forward JSON exceeds size limit")
++    return json.loads(raw)
++
++
++def number(value):
++    return float(value) if isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value) else None
++
++
++def stamp(value):
++    if not isinstance(value, str):
++        return None
++    try:
++        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
++        return parsed.isoformat() if parsed.tzinfo else None
++    except ValueError:
++        return None
++
++
++def age(value, now):
++    value = stamp(value)
++    return (now - datetime.fromisoformat(value)).total_seconds() if value else None
++
++
++def connect(path):
++    path = Path(path)
++    if path.is_symlink() or not path.is_file():
++        raise ValueError("Expected existing regular ledger file")
++    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
++    db.execute("PRAGMA query_only=ON")
++    return db
++
++
++def quote_evidence(key, kind, quote, trigger=None):
++    bid, ask = number(quote.get("bid")), number(quote.get("ask"))
++    received = stamp(quote.get("received_at"))
++    sip = quote.get("sip_timestamp_ns")
++    quote_time = None
++    if isinstance(sip, int) and not isinstance(sip, bool):
++        try:
++            quote_time = datetime.fromtimestamp(sip / 1e9, timezone.utc).isoformat()
++        except (ValueError, OverflowError, OSError):
++            pass
++    delta = age(quote_time, datetime.fromisoformat(received)) if received else None
++    after = stamp(trigger)
++    temporal = (delta is not None and 0 <= delta <= 30
++                and (not after or datetime.fromisoformat(quote_time) >= datetime.fromisoformat(after)))
++    valid = (bid is not None and ask is not None and 0 < bid <= ask
++             and (number(quote.get("bid_size")) or 0) > 0 and (number(quote.get("ask_size")) or 0) > 0
++             and temporal)
++    receipt = quote.get("receipt") or {}
++    hashes = receipt.get("page_sha256", [])
++    receipt_present = (receipt.get("complete") is True and isinstance(hashes, list) and bool(hashes)
++                       and all(isinstance(h, str) and len(h) == 64 for h in hashes))
++    return dict(positionKey=key, kind=kind, contract=str(quote.get("contract", "")),
++                bid=bid, ask=ask, receivedAt=received, quoteAt=quote_time,
++                ageSeconds=delta, triggerAt=after, valid=bool(valid),
++                receiptPresent=receipt_present, pageHashes=hashes if receipt_present else [])
++
++
++def collect_forward(state, *, now=None, evidence=None):
++    now = now or datetime.now(timezone.utc)
++    state = Path(state)
++    if evidence and Path(evidence).resolve().is_relative_to(state.resolve()):
++        raise ValueError("Evidence journal must be separate from trading state")
++    status, relay = read(state / "status.json"), read(state / "relay.json")
++    if (status.get("schema") != "v6-forward-status-v1" or status.get("experimental") is not True
++            or status.get("broker_orders") is not False or status.get("replay") is not False):
++        raise ValueError("Expected experimental forward paper state")
++    issues, quotes = [], []
++    with closing(connect(state / "portfolio.sqlite3")) as db:
++        db.execute("BEGIN")
++        counts = dict(db.execute("SELECT state,count(*) FROM positions GROUP BY state"))
++        equity = number(float(db.execute("SELECT value FROM metadata WHERE key='equity'").fetchone()[0]))
++        cycle_count, last_cycle = db.execute("SELECT count(*),max(recorded_at) FROM cycles").fetchone()
++        outbox = dict(db.execute("SELECT status,count(*) FROM outbox GROUP BY status"))
++        rows = db.execute("SELECT key,symbol,state,payload FROM positions ORDER BY (state='closed'),json_extract(payload,'$.opened_at') DESC LIMIT 100").fetchall()
++        closes = db.execute("SELECT key,recorded_at,kind,payload FROM events ORDER BY recorded_at DESC LIMIT 100").fetchall()
++        # Projection avoids transferring enormous candidate panels to the publisher.
++        cycles = db.execute("SELECT bar,recorded_at,json_extract(payload,'$.outcomes') FROM cycles ORDER BY recorded_at DESC LIMIT 100").fetchall()
++        rolls = db.execute("SELECT sum(json_extract(payload,'$.rolls')) FROM positions").fetchone()[0]
++    positions = []
++    for key, symbol, current_state, raw in rows:
++        p = json.loads(raw)
++        entry = p.get("entry_quote") or {}
++        q = quote_evidence(key, "current_leg_entry", entry)
++        quotes.append(q)
++        factor = number(p.get("return_factor"))
++        positions.append(dict(id=key, symbol=symbol, contract=str(p.get("contract", "")),
++            state=current_state, strategy=str(p.get("strategy", "")), openedAt=stamp(p.get("opened_at")),
++            allocation=number(p.get("size_fraction")), entryAsk=number(entry.get("ask")),
++            entryQuoteAt=stamp(entry.get("received_at")), rolls=int(p.get("rolls", 0)),
++            realizedReturn=factor - 1 if current_state == "closed" and factor is not None else None,
++            unrealizedReturn=None, triggerReason=p.get("trigger_reason")))
++    events = []
++    for key, at, kind, raw in closes:
++        p = json.loads(raw)
++        q = quote_evidence(key, "leg_close", p.get("exit_quote") or {}, p.get("trigger_at"))
++        quotes.append(q)
++        factor = number(p.get("return_factor"))
++        events.append(dict(id=key, at=stamp(at), kind=kind, contract=str(p.get("contract", "")),
++            reason=str(p.get("reason", "")), triggerAt=stamp(p.get("trigger_at")),
++            quoteReceivedAt=q["receivedAt"], quoteAgeSeconds=q["ageSeconds"],
++            bid=q["bid"], legReturn=factor - 1 if factor is not None else None))
++    cycle_rows = []
++    for bar, at, raw in cycles:
++        outcomes = json.loads(raw or "[]")
++        cycle_rows.append(dict(bar=str(bar), at=stamp(at), selected=len(outcomes),
++            opened=sum(o.get("status") == "opened" for o in outcomes),
++            unfilled=sum(o.get("status") == "unfilled" for o in outcomes)))
++    relay_age = age(relay.get("at"), now)
++    status_age = age(status.get("checked_at"), now)
++    if status.get("status") == "failed":
++        issues.append("Latest paper pass failed")
++    if relay.get("status") != "sent" or relay_age is None or not 0 <= relay_age <= 180:
++        issues.append("Relay is stale or unsuccessful; delivery is unconfirmed")
++    local = now.astimezone(ZoneInfo("America/New_York"))
++    next_due = (status.get("next_session") and local.date().isoformat() >= status["next_session"]
++                and (local.hour, local.minute) >= (9, 51))
++    idle = status.get("phase") == "outside_market_hours"
++    if status_age is None or status_age < 0 or (not idle and status_age > 1800) or (idle and next_due):
++        issues.append("Paper status is stale or has an invalid timestamp")
++    invalid = sum(not q["valid"] for q in quotes)
++    if invalid:
++        issues.append(f"{invalid} sampled quote records failed price/time checks")
++    result = dict(schemaVersion=1, observedAt=now.isoformat(), modelSha256=status.get("model_sha256"),
++        status=str(status.get("status", "unknown")), phase=str(status.get("phase", "unknown")),
++        checkedAt=stamp(status.get("checked_at")), nextSession=status.get("next_session"),
++        dataThrough=status.get("data_through"), elapsedSeconds=number(status.get("elapsed_seconds")),
++        counts=counts, totalPositions=sum(counts.values()), cycles=cycle_count, lastCycleAt=stamp(last_cycle),
++        realizedContribution=equity - 1 if equity is not None else None, totalRolls=int(rolls or 0),
++        outbox=outbox, relay=dict(status=str(relay.get("status", "unknown")), at=stamp(relay.get("at")), events=number(relay.get("events"))),
++        positions=positions, events=events, recentCycles=cycle_rows,
++        quoteCoverage=dict(observed=len(quotes), valid=sum(q["valid"] for q in quotes),
++            withReceipts=sum(q["receiptPresent"] for q in quotes)),
++        history=None, issues=issues,
++        limitations=["Fractional paper ask/bid executions include 0.15% modeled cost per side; no broker orders.",
++            "Realized contribution is closed-position P&L divided by starting portfolio capital. Open positions have no current valuation.",
++            "Tables retain up to 100 positions (open first), 100 closed legs and 100 allocation cycles; headline counts cover the full ledger.",
++            "Quote checks cover stored current-entry and recent close records. Receipt presence does not verify raw-page bytes or complete historical roll coverage.",
++            "Operating history is sampled at publisher refreshes; brief transitions between samples may be missed."])
++    if evidence:
++        result["history"] = record_evidence(evidence, result, quotes)
++    return result
++
++
++def record_evidence(path, snapshot, quotes):
++    path = Path(path)
++    if path.is_symlink():
++        raise ValueError("Evidence journal must not be a symlink")
++    path.parent.mkdir(parents=True, exist_ok=True)
++    observed = snapshot["observedAt"]
++    payload = {k: v for k, v in snapshot.items() if k not in ("observedAt", "history")}
++    raw = json.dumps(payload, sort_keys=True, allow_nan=False)
++    key = hashlib.sha256(raw.encode()).hexdigest()
++    with closing(sqlite3.connect(path, timeout=5)) as db, db:
++        db.executescript("""
++            CREATE TABLE IF NOT EXISTS samples(id TEXT PRIMARY KEY, observed_at TEXT, status_at TEXT, status TEXT, phase TEXT, payload TEXT);
++            CREATE TABLE IF NOT EXISTS quotes(id TEXT PRIMARY KEY, observed_at TEXT, payload TEXT);
++        """)
++        db.execute("INSERT OR IGNORE INTO samples VALUES(?,?,?,?,?,?)",
++            (key, observed, snapshot["checkedAt"], snapshot["status"], snapshot["phase"], raw))
++        for quote in quotes:
++            raw_quote = json.dumps(quote, sort_keys=True, allow_nan=False)
++            db.execute("INSERT OR IGNORE INTO quotes VALUES(?,?,?)",
++                (hashlib.sha256(raw_quote.encode()).hexdigest(), observed, raw_quote))
++        samples, first = db.execute("SELECT count(*),min(observed_at) FROM samples").fetchone()
++        failures = db.execute("SELECT count(DISTINCT status_at) FROM samples WHERE status='failed'").fetchone()[0]
++        quote_count = db.execute("SELECT count(*) FROM quotes").fetchone()[0]
++        recent = [dict(at=at, status=status, phase=phase) for at, status, phase in db.execute(
++            "SELECT status_at,status,phase FROM samples GROUP BY status_at,status,phase ORDER BY status_at DESC LIMIT 30")]
++    path.chmod(0o600)
++    return dict(samples=samples, firstObservedAt=first, failedPassesObserved=failures,
++                uniqueQuotes=quote_count, recent=recent)
++
++
++def collect_delivery(database, *, now=None):
++    now = now or datetime.now(timezone.utc)
++    with closing(connect(database)) as db:
++        counts = dict(db.execute("SELECT status,count(*) FROM v6_notices GROUP BY status"))
++        oldest = db.execute("SELECT min(created_at) FROM v6_notices WHERE status='pending'").fetchone()[0]
++    return dict(observedAt=now.isoformat(), counts=counts, oldestPendingAt=stamp(oldest))
+--- a/dashboard/publisher/collect.py
++++ b/dashboard/publisher/collect.py
+@@ -120,9 +120,14 @@
+                 out['openPositionCount']=db.execute("SELECT COUNT(*) FROM taken_trades WHERE status IN ('open','exit_due')").fetchone()[0]
+             except (sqlite3.Error,ValueError,KeyError):issues.append('Position accounting unavailable')
+     except sqlite3.Error:issues.append('Alert database unavailable')
++    try:
++        from v6_forward import collect_delivery
++        out['v6Delivery']=collect_delivery(root/'nn_meta/live/.alert_batches.sqlite3',now=now)
++    except (OSError,ValueError,sqlite3.Error,TypeError):
++        out['v6Delivery']=None
+     return out
+ 
+-def collect_home(root,progress=None,now=None,*,training_root=None,training_campaign=None,execution_root=None,shadow_root=None):
++def collect_home(root,progress=None,now=None,*,training_root=None,training_campaign=None,execution_root=None,shadow_root=None,forward_root=None,forward_evidence=None):
+     root=Path(root);now=now or datetime.now(UTC);issues=[]
+     out=dict(schemaVersion=1,source='home',observedAt=now.isoformat(),jobs=[],fa=dict(cutoff=None,symbols=None,uniqueNews=None,coverage={},rows=[],evaluationStatus='unavailable',labeledRows=None),research=None,issues=issues)
+     for path in sorted((root/'logs/job-health').glob('*/latest.json'))[:100]:
+@@ -160,6 +165,15 @@
+             out['research']=dict(campaign=training_campaign,observedAt=t['observedAt'],
+                 counts=dict(selection_seed_jobs=t['selectionSeedJobs'],final_seed_jobs=t['completedFinalSeeds']),
+                 totalSymbols=t['totalSymbols'],stages=[t['activity']],evidence=t['evidence'])
++    if forward_root:
++        try:
++            from v6_forward import collect_forward
++            out['v6Forward']=collect_forward(forward_root,now=now,evidence=forward_evidence)
++            issues.extend(out['v6Forward']['issues'])
++        except (OSError,ValueError,sqlite3.Error,KeyError,TypeError):
++            out['v6Forward']=None
++            issues.append('V6 paper ledger or operating evidence unavailable')
++
+     return out
+ 
+ 
+--- a/dashboard/publisher/publish.py
++++ b/dashboard/publisher/publish.py
+@@ -40,7 +40,8 @@
+         if last.exists() and time.time()-json.loads(last.read_text()).get('publishedEpoch',0)<55:raise RuntimeError('Publish rate limited: wait at least 55 seconds')
+         payload=collect_server(a.root) if a.source=='server' else collect_home(a.root,a.progress,
+             training_root=os.environ.get('TRAINING_ROOT'),training_campaign=os.environ.get('TRAINING_CAMPAIGN'),
+-            execution_root=os.environ.get('V6_EXECUTION_ROOT'),shadow_root=os.environ.get('V6_SHADOW_ROOT'))
++            execution_root=os.environ.get('V6_EXECUTION_ROOT'),shadow_root=os.environ.get('V6_SHADOW_ROOT'),
++            forward_root=os.environ.get('V6_FORWARD_ROOT'),forward_evidence=os.environ.get('V6_FORWARD_EVIDENCE'))
+         envelope(payload)
+         if not a.publish:print(json.dumps({'mode':'dry-run','source':a.source,'issues':payload['issues']}));return
+         publish(a.project,payload)
+--- /dev/null
++++ b/dashboard/src/Forward.tsx
+@@ -0,0 +1,314 @@
++import { useState, type ReactNode } from "react";
++import { fresh } from "./model";
++import {
++  filterPositions,
++  type ForwardData,
++  type DeliveryData,
++} from "./forwardModel";
++const pct = (n: number | null) =>
++  n === null ? "—" : `${(n * 100).toFixed(2)}%`;
++const time = (t: string | null) =>
++  t
++    ? new Date(t).toLocaleString("en-US", { timeZone: "America/Chicago" }) +
++      " CT"
++    : "—";
++function Table({
++  label,
++  columns,
++  rows,
++}: {
++  label: string;
++  columns: string[];
++  rows: ReactNode[][];
++}) {
++  return (
++    <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
++      <table>
++        <thead>
++          <tr>
++            {columns.map((c) => (
++              <th key={c}>{c}</th>
++            ))}
++          </tr>
++        </thead>
++        <tbody>
++          {rows.map((r, i) => (
++            <tr key={i}>
++              {r.map((v, j) => (
++                <td key={j}>{v}</td>
++              ))}
++            </tr>
++          ))}
++        </tbody>
++      </table>
++      {!rows.length && (
++        <p className="footnote">No matching records in this capture.</p>
++      )}
++    </div>
++  );
++}
++export function Forward({
++  data,
++  delivery,
++  now,
++}: {
++  data: ForwardData | null | undefined;
++  delivery: DeliveryData | null | undefined;
++  now: number;
++}) {
++  const [state, setState] = useState("active"),
++    [query, setQuery] = useState("");
++  if (!data)
++    return (
++      <section className="panel">
++        <h2>V6 paper evidence unavailable</h2>
++        <p>The home publisher has not supplied a valid paper ledger capture.</p>
++      </section>
++    );
++  const rows = filterPositions(data.positions, state, query);
++  const active = Object.entries(data.counts).reduce(
++    (n, [s, c]) => n + (s === "closed" ? 0 : c),
++    0,
++  );
++  const current = fresh(data.observedAt, 180, now),
++    delivered = delivery && fresh(delivery.observedAt, 180, now);
++  const exportRows = () => {
++    const content = {
++      observedAt: data.observedAt,
++      modelSha256: data.modelSha256,
++      filter: { state, query },
++      positions: rows,
++      limitations: data.limitations,
++    };
++    const url = URL.createObjectURL(
++      new Blob([JSON.stringify(content, null, 2)], {
++        type: "application/json",
++      }),
++    );
++    const a = document.createElement("a");
++    a.href = url;
++    a.download = "v6-paper-positions.json";
++    a.click();
++    setTimeout(() => URL.revokeObjectURL(url), 1000);
++  };
++  return (
++    <div className="forward-view">
++      <section className="panel forward-status">
++        <div className="panel-heading">
++          <h2>Experimental paper</h2>
++          <span className="tag neutral">
++            {current ? data.phase.replaceAll("_", " ") : "Stale capture"}
++          </span>
++        </div>
++        <p>
++          Fractional positions · ask to buy, bid to sell · 0.15% modeled cost
++          per side · no broker orders
++        </p>
++        <p className="footnote">
++          Captured {time(data.observedAt)} · last scanner check{" "}
++          {time(data.checkedAt)} · data through {data.dataThrough ?? "—"}
++        </p>
++        {!!data.issues.length && (
++          <ul>
++            {data.issues.map((i) => (
++              <li key={i}>{i}</li>
++            ))}
++          </ul>
++        )}
++      </section>
++      <div className="forward-metrics">
++        {[
++          ["Active positions", `${active} / 5`],
++          ["Closed positions", data.counts.closed ?? 0],
++          ["Realized contribution", pct(data.realizedContribution)],
++          ["Completed rolls", data.totalRolls],
++        ].map(([label, value]) => (
++          <section className="panel" key={label}>
++            <small>{label}</small>
++            <strong>{value}</strong>
++          </section>
++        ))}
++      </div>
++      <p className="footnote">
++        Realized contribution is closed-position P&amp;L divided by starting
++        portfolio capital. Open positions have no current valuation.
++      </p>
++      <section className="panel">
++        <div className="panel-heading">
++          <h2>Paper positions</h2>
++          <button className="button small" onClick={exportRows}>
++            Export filtered positions
++          </button>
++        </div>
++        <div className="forward-controls">
++          <label>
++            Position state{" "}
++            <select value={state} onChange={(e) => setState(e.target.value)}>
++              <option value="active">Active</option>
++              <option value="closed">Closed</option>
++              <option value="all">All</option>
++            </select>
++          </label>
++          <label>
++            Symbol or contract{" "}
++            <input
++              value={query}
++              onChange={(e) => setQuery(e.target.value)}
++              placeholder="Search positions"
++            />
++          </label>
++          <button
++            className="button small"
++            onClick={() => {
++              setState("active");
++              setQuery("");
++            }}
++          >
++            Reset
++          </button>
++        </div>
++        <Table
++          label="Paper positions"
++          columns={[
++            "Symbol / strategy",
++            "Contract",
++            "State",
++            "Allocation at entry",
++            "Entry ask",
++            "Opened",
++            "Rolls",
++            "Closed return",
++          ]}
++          rows={rows.map((p) => [
++            <span>
++              <b>{p.symbol}</b>
++              <small>{p.strategy.replaceAll("_", " ")}</small>
++            </span>,
++            p.contract,
++            p.state.replaceAll("_", " "),
++            pct(p.allocation),
++            p.entryAsk === null ? "—" : `$${p.entryAsk.toFixed(2)}`,
++            time(p.openedAt),
++            p.rolls,
++            pct(p.realizedReturn),
++          ])}
++        />
++        <p className="footnote">
++          {rows.length} shown from {data.positions.length} retained records;{" "}
++          {data.totalPositions} positions in the full ledger. Entry asks are
++          historical observations.
++        </p>
++      </section>
++      <div className="forward-grid">
++        <section className="panel">
++          <h2>Relay and delivery</h2>
++          <dl>
++            <dt>Home relay</dt>
++            <dd>
++              {data.relay.status} · {time(data.relay.at)}
++            </dd>
++            <dt>Relayed event files</dt>
++            <dd>{data.relay.events ?? "—"}</dd>
++            <dt>Confirmed server sends</dt>
++            <dd>
++              {delivered ? (delivery.counts.sent ?? 0) : "Unavailable / stale"}
++            </dd>
++            <dt>Pending server notices</dt>
++            <dd>{delivered ? (delivery.counts.pending ?? 0) : "Unknown"}</dd>
++          </dl>
++          <p className="footnote">
++            A successful relay confirms transfer to the server. Send counts
++            require a fresh server dispatcher capture.
++          </p>
++        </section>
++        <section className="panel">
++          <h2>Recorded execution evidence</h2>
++          <dl>
++            <dt>Quote records checked</dt>
++            <dd>
++              {data.quoteCoverage.valid} / {data.quoteCoverage.observed}
++            </dd>
++            <dt>With provider receipts</dt>
++            <dd>
++              {data.quoteCoverage.withReceipts} / {data.quoteCoverage.observed}
++            </dd>
++            <dt>Archived unique quote records</dt>
++            <dd>{data.history?.uniqueQuotes ?? "Unavailable"}</dd>
++            <dt>Observed failed passes</dt>
++            <dd>{data.history?.failedPassesObserved ?? "Unavailable"}</dd>
++          </dl>
++          <p className="footnote">
++            Current-entry and recent close quotes only. Receipt presence does
++            not establish raw-page integrity or complete roll history.
++          </p>
++        </section>
++      </div>
++      <section className="panel">
++        <h2>Recent paper exits and roll closes</h2>
++        <Table
++          label="Paper exits"
++          columns={[
++            "Contract",
++            "Reason",
++            "Trigger",
++            "Quote received",
++            "Quote age",
++            "Bid",
++            "Leg return",
++          ]}
++          rows={data.events.map((e) => [
++            e.contract,
++            e.reason,
++            time(e.triggerAt),
++            time(e.quoteReceivedAt),
++            e.quoteAgeSeconds === null
++              ? "—"
++              : `${e.quoteAgeSeconds.toFixed(2)}s`,
++            e.bid === null ? "—" : `$${e.bid.toFixed(2)}`,
++            pct(e.legReturn),
++          ])}
++        />
++      </section>
++      <details className="panel">
++        <summary>Allocation cycles · {data.cycles} total</summary>
++        <Table
++          label="Allocation cycles"
++          columns={["Recorded", "Selected", "Opened", "Unfilled"]}
++          rows={data.recentCycles.map((c) => [
++            time(c.at),
++            c.selected,
++            c.opened,
++            c.unfilled,
++          ])}
++        />
++      </details>
++      <details className="panel">
++        <summary>Operating observations</summary>
++        <p className="footnote">
++          Collection began {time(data.history?.firstObservedAt ?? null)}.
++          Samples can miss brief transitions between refreshes.
++        </p>
++        <Table
++          label="Operating observations"
++          columns={["Scanner check", "Status", "Phase"]}
++          rows={(data.history?.recent ?? []).map((r) => [
++            time(r.at),
++            r.status,
++            r.phase.replaceAll("_", " "),
++          ])}
++        />
++      </details>
++      <details className="panel">
++        <summary>Scope and provenance</summary>
++        <p className="footnote">
++          Frozen model SHA-256: {data.modelSha256 ?? "Unavailable"}
++        </p>
++        <ul>
++          {data.limitations.map((l) => (
++            <li key={l}>{l}</li>
++          ))}
++        </ul>
++      </details>
++    </div>
++  );
++}
+--- /dev/null
++++ b/dashboard/src/forwardModel.ts
+@@ -0,0 +1,108 @@
++import { z } from "zod";
++const time = z.string().datetime({ offset: true }).nullable();
++const number = z.number().finite().nullable();
++const counts = z.record(z.string(), z.number().int().nonnegative());
++export const deliverySchema = z.object({
++  observedAt: time,
++  counts,
++  oldestPendingAt: time,
++});
++export const forwardSchema = z.object({
++  schemaVersion: z.literal(1),
++  observedAt: time,
++  modelSha256: z.string().nullable(),
++  status: z.string(),
++  phase: z.string(),
++  checkedAt: time,
++  nextSession: z.string().nullable(),
++  dataThrough: z.string().nullable(),
++  elapsedSeconds: number,
++  counts,
++  totalPositions: z.number(),
++  cycles: z.number(),
++  lastCycleAt: time,
++  realizedContribution: number,
++  totalRolls: z.number(),
++  outbox: counts,
++  relay: z.object({ status: z.string(), at: time, events: number }),
++  positions: z
++    .array(
++      z.object({
++        id: z.string(),
++        symbol: z.string(),
++        contract: z.string(),
++        state: z.string(),
++        strategy: z.string(),
++        openedAt: time,
++        allocation: number,
++        entryAsk: number,
++        entryQuoteAt: time,
++        rolls: z.number(),
++        realizedReturn: number,
++        unrealizedReturn: z.null(),
++        triggerReason: z.string().nullable(),
++      }),
++    )
++    .max(100),
++  events: z
++    .array(
++      z.object({
++        id: z.string(),
++        at: time,
++        kind: z.string(),
++        contract: z.string(),
++        reason: z.string(),
++        triggerAt: time,
++        quoteReceivedAt: time,
++        quoteAgeSeconds: number,
++        bid: number,
++        legReturn: number,
++      }),
++    )
++    .max(100),
++  recentCycles: z
++    .array(
++      z.object({
++        bar: z.string(),
++        at: time,
++        selected: z.number(),
++        opened: z.number(),
++        unfilled: z.number(),
++      }),
++    )
++    .max(100),
++  quoteCoverage: z.object({
++    observed: z.number(),
++    valid: z.number(),
++    withReceipts: z.number(),
++  }),
++  history: z
++    .object({
++      samples: z.number(),
++      firstObservedAt: time,
++      failedPassesObserved: z.number(),
++      uniqueQuotes: z.number(),
++      recent: z
++        .array(z.object({ at: time, status: z.string(), phase: z.string() }))
++        .max(30),
++    })
++    .nullable(),
++  issues: z.array(z.string()),
++  limitations: z.array(z.string()),
++});
++export type ForwardData = z.infer<typeof forwardSchema>;
++export type DeliveryData = z.infer<typeof deliverySchema>;
++export function filterPositions(
++  rows: ForwardData["positions"],
++  state: string,
++  query: string,
++) {
++  return rows.filter(
++    (p) =>
++      (state === "all" ||
++        (state === "active" ? p.state !== "closed" : p.state === state)) &&
++      `${p.symbol} ${p.contract} ${p.strategy}`
++        .toLowerCase()
++        .includes(query.trim().toLowerCase()),
++  );
++}
+--- a/dashboard/src/model.ts
++++ b/dashboard/src/model.ts
+@@ -1,4 +1,5 @@
+ import { z } from "zod";
++import { forwardSchema, deliverySchema } from "./forwardModel";
+ import { trainingSchema } from "./trainingModel";
+ const timestamp = z.string().datetime({ offset: true });
+ const optionalTime = timestamp.nullable();
+@@ -58,6 +59,7 @@
+   source: z.string(),
+ });
+ export const serverSchema = z.object({
++  v6Delivery: deliverySchema.nullable().optional(),
+   schemaVersion: z.literal(1),
+   source: z.literal("server"),
+   observedAt: timestamp,
+@@ -82,6 +84,7 @@
+   floatPercent: number,
+ });
+ export const homeSchema = z.object({
++  v6Forward: forwardSchema.nullable().optional(),
+   training: trainingSchema.nullable().optional(),
+   schemaVersion: z.literal(1),
+   source: z.literal("home"),
+--- a/dashboard/src/App.tsx
++++ b/dashboard/src/App.tsx
+@@ -25,6 +25,7 @@
+ } from "firebase/auth";
+ import { auth, authReady, configured } from "./firebase";
+ import { useDashboard } from "./useDashboard";
++import { Forward } from "./Forward";
+ import { Training } from "./Training";
+ import {
+   ageSeconds,
+@@ -42,6 +43,7 @@
+   ["Overview", LayoutDashboard],
+   ["Signals", Radio],
+   ["Positions", Wallet],
++  ["V6 Paper", Activity],
+   ["Research", FlaskConical],
+   ["Training", BookOpen],
+   ["FA", Database],
+@@ -510,6 +512,8 @@
+                   ? "Your market, in view."
+                   : tab === "Signals"
+                     ? "Follow every signal."
++                    : tab === "V6 Paper"
++                      ? "V6 paper portfolio"
+                     : tab === "Positions"
+                       ? "Your taken trades."
+                       : tab === "Research"
+@@ -523,6 +527,8 @@
+                   ? "A clear view of your trading systems and the activity they report."
+                   : tab === "Signals"
+                     ? "Follow candidates through ranking and actual delivery."
++                    : tab === "V6 Paper"
++                      ? "Positions, paper exits, and operating evidence."
+                     : tab === "Positions"
+                       ? "Recorded fills and observed quotes, with accounting gaps visible."
+                       : tab === "Research"
+@@ -971,6 +977,7 @@
+               </Panel>
+             </>
+           )}
++          {tab === "V6 Paper" && <Forward data={home?.v6Forward} delivery={server?.v6Delivery} now={now} />}
+           {tab === "Training" && (
+             <Training
+               key={live.user?.uid ?? "preview"}
+--- a/dashboard/src/styles.css
++++ b/dashboard/src/styles.css
+@@ -1423,3 +1423,20 @@
+     padding: 0 14px 20px;
+   }
+ }
++
++.forward-view { display: grid; gap: 20px; min-width: 0; }
++.forward-view .panel { min-width: 0; padding: 24px; }
++.forward-view h2 { margin: 0 0 16px; }
++.forward-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; }
++.forward-metrics small { display: block; color: var(--muted); }
++.forward-metrics strong { display: block; font-size: 28px; margin-top: 12px; }
++.forward-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
++.forward-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; margin: 16px 0; }
++.forward-controls label { display: grid; gap: 7px; font-size: 13px; }
++.forward-controls input,.forward-controls select { border: 1px solid #d8dfeb; border-radius: 8px; padding: 10px; background: white; color: #162238; max-width: 100%; }
++.forward-view dl { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; font-size: 14px; }
++.forward-view dd { margin: 0; overflow-wrap: anywhere; }
++.forward-view summary { cursor: pointer; font-weight: 600; }
++.forward-view .footnote { overflow-wrap: anywhere; }
++.forward-view li { margin: 8px 0; }
++@media(max-width: 800px) { .forward-metrics {grid-template-columns: repeat(2,minmax(0,1fr));} .forward-grid {grid-template-columns: 1fr;} .forward-view .panel {padding: 16px;} .forward-controls label {max-width:100%;} }
+--- /dev/null
++++ b/dashboard/tests/forward.test.ts
+@@ -0,0 +1,34 @@
++import { expect, it } from "vitest";
++import { readFileSync, existsSync } from "node:fs";
++import { forwardFixture } from "./forward.fixture";
++import { forwardSchema, filterPositions } from "../src/forwardModel";
++it("validates a real paper capture and preserves missing current valuations", () => {
++  const data = forwardSchema.parse(
++    existsSync("private/forward-preview.json")
++      ? JSON.parse(readFileSync("private/forward-preview.json", "utf8")).home
++          .v6Forward
++      : forwardFixture(),
++  );
++  expect(
++    data.positions
++      .filter((p) => p.state !== "closed")
++      .every((p) => p.realizedReturn === null && p.unrealizedReturn === null),
++  ).toBe(true);
++  expect(filterPositions(data.positions, "all", "")).toEqual(data.positions);
++  const symbol = data.positions[0].symbol;
++  expect(
++    filterPositions(data.positions, "all", symbol).every(
++      (p) => p.symbol === symbol,
++    ),
++  ).toBe(true);
++  expect(filterPositions(data.positions, "all", "no-such-symbol")).toEqual([]);
++});
++it("rejects invented current paper valuations", () => {
++  const value = forwardFixture();
++  expect(
++    forwardSchema.safeParse({
++      ...value,
++      positions: [{ ...value.positions[0], unrealizedReturn: 0 }],
++    }).success,
++  ).toBe(false);
++});
+--- /dev/null
++++ b/dashboard/tests/forward.fixture.ts
+@@ -0,0 +1,99 @@
++import type { ForwardData } from "../src/forwardModel";
++export const forwardFixture = (): ForwardData => ({
++  schemaVersion: 1,
++  observedAt: "2026-09-14T15:00:00+00:00",
++  modelSha256:
++    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
++  status: "recorded",
++  phase: "complete",
++  checkedAt: "2026-09-14T15:00:00+00:00",
++  nextSession: null,
++  dataThrough: null,
++  elapsedSeconds: null,
++  counts: {
++    closed: 1,
++    open: 1,
++  },
++  totalPositions: 2,
++  cycles: 1,
++  lastCycleAt: "2026-09-14T15:00:00+00:00",
++  realizedContribution: 0.020000000000000018,
++  totalRolls: 0,
++  outbox: {
++    exported: 1,
++  },
++  relay: {
++    status: "sent",
++    at: "2026-09-14T15:00:00+00:00",
++    events: 3.0,
++  },
++  positions: [
++    {
++      id: "open",
++      symbol: "TEST",
++      contract: "TEST261016C00100000",
++      state: "open",
++      strategy: "ma",
++      openedAt: "2026-09-14T15:00:00+00:00",
++      allocation: 0.1,
++      entryAsk: 1.1,
++      entryQuoteAt: "2026-09-14T15:00:00+00:00",
++      rolls: 0,
++      realizedReturn: null,
++      unrealizedReturn: null,
++      triggerReason: null,
++    },
++    {
++      id: "closed",
++      symbol: "TEST",
++      contract: "TEST261016C00100000",
++      state: "closed",
++      strategy: "ma",
++      openedAt: "2026-09-14T15:00:00+00:00",
++      allocation: 0.1,
++      entryAsk: 1.1,
++      entryQuoteAt: "2026-09-14T15:00:00+00:00",
++      rolls: 0,
++      realizedReturn: 0.19999999999999996,
++      unrealizedReturn: null,
++      triggerReason: null,
++    },
++  ],
++  events: [
++    {
++      id: "close",
++      at: "2026-09-14T15:00:00+00:00",
++      kind: "close",
++      contract: "TEST261016C00100000",
++      reason: "exit",
++      triggerAt: "2026-09-14T15:00:00+00:00",
++      quoteReceivedAt: "2026-09-14T15:00:00+00:00",
++      quoteAgeSeconds: 0.0,
++      bid: 1.0,
++      legReturn: 0.19999999999999996,
++    },
++  ],
++  recentCycles: [
++    {
++      bar: "2026-09-14 14:30:00",
++      at: "2026-09-14T15:00:00+00:00",
++      selected: 2,
++      opened: 1,
++      unfilled: 1,
++    },
++  ],
++  quoteCoverage: {
++    observed: 3,
++    valid: 3,
++    withReceipts: 3,
++  },
++  history: null,
++  issues: [],
++  limitations: [
++    "Fractional paper ask/bid executions include 0.15% modeled cost per side; no broker orders.",
++    "Realized contribution is closed-position P&L divided by starting portfolio capital. Open positions have no current valuation.",
++    "Tables retain up to 100 positions (open first), 100 closed legs and 100 allocation cycles; headline counts cover the full ledger.",
++    "Quote checks cover stored current-entry and recent close records. Receipt presence does not verify raw-page bytes or complete historical roll coverage.",
++    "Operating history is sampled at publisher refreshes; brief transitions between samples may be missed.",
++  ],
++});
+--- /dev/null
++++ b/dashboard/tests/browser/forward.spec.ts
+@@ -0,0 +1,99 @@
++import { expect, test } from "@playwright/test";
++import { forwardFixture } from "../forward.fixture";
++import { readFileSync, existsSync } from "node:fs";
++const captured = existsSync("private/forward-preview.json")
++  ? JSON.parse(readFileSync("private/forward-preview.json", "utf8"))
++  : {
++      home: {
++        schemaVersion: 1,
++        source: "home",
++        observedAt: new Date().toISOString(),
++        jobs: [],
++        research: null,
++        issues: [],
++        fa: {
++          cutoff: null,
++          symbols: null,
++          uniqueNews: null,
++          coverage: {},
++          rows: [],
++          evaluationStatus: "unavailable",
++          labeledRows: null,
++        },
++        v6Forward: forwardFixture(),
++      },
++    };
++test("paper positions, filters, evidence and export match the captured ledger", async ({
++  page,
++}, info) => {
++  const errors: string[] = [];
++  page.on("pageerror", (e) => errors.push(e.message));
++  await page.goto("/");
++  await page
++    .getByLabel("Open local snapshot")
++    .setInputFiles({
++      name: "paper.json",
++      mimeType: "application/json",
++      buffer: Buffer.from(JSON.stringify(captured)),
++    });
++  await page
++    .getByRole("navigation", { name: "Main navigation" })
++    .getByRole("button", { name: "V6 Paper", exact: true })
++    .click();
++  await expect(
++    page.getByRole("heading", { name: "V6 paper portfolio", exact: true }),
++  ).toBeVisible();
++  const table = page.getByRole("region", {
++    name: "Paper positions",
++    exact: true,
++  });
++  const all = captured.home.v6Forward.positions;
++  await expect(table.locator("tbody tr")).toHaveCount(
++    all.filter((p: any) => p.state !== "closed").length,
++  );
++  await page.getByLabel("Position state").selectOption("closed");
++  await expect(table.locator("tbody tr")).toHaveCount(
++    all.filter((p: any) => p.state === "closed").length,
++  );
++  await page.getByLabel("Position state").selectOption("all");
++  await expect(table.locator("tbody tr")).toHaveCount(all.length);
++  await page.getByLabel("Symbol or contract").fill("no-match");
++  await expect(
++    table.getByText("No matching records in this capture."),
++  ).toBeVisible();
++  await page.getByLabel("Symbol or contract").fill(all[0].symbol);
++  const downloadPromise = page.waitForEvent("download");
++  await page.getByRole("button", { name: "Export filtered positions" }).click();
++  const download = await downloadPromise;
++  const file = await download.path();
++  const exported = JSON.parse(readFileSync(file!, "utf8"));
++  expect(exported.positions.every((p: any) => p.symbol === all[0].symbol)).toBe(
++    true,
++  );
++  await page.getByRole("button", { name: "Reset", exact: true }).click();
++  await expect(page.getByLabel("Position state")).toHaveValue("active");
++  await expect(
++    page.getByText("Unavailable / stale", { exact: true }),
++  ).toBeVisible();
++  for (const title of [
++    "Allocation cycles ·",
++    "Operating observations",
++    "Scope and provenance",
++  ]) {
++    await page.locator("summary").filter({ hasText: title }).click();
++  }
++  expect(
++    await page.evaluate(
++      () => document.documentElement.scrollWidth <= innerWidth,
++    ),
++  ).toBe(true);
++  await page.screenshot({
++    path: `private/${info.project.name}-v6-paper-full.png`,
++    fullPage: true,
++  });
++  await page
++    .getByRole("heading", { name: "V6 paper portfolio", exact: true })
++    .scrollIntoViewIfNeeded();
++  await page.screenshot({ path: `private/${info.project.name}-v6-paper.png` });
++  expect(errors).toEqual([]);
++});
+--- a/dashboard/playwright.config.ts
++++ b/dashboard/playwright.config.ts
+@@ -2,7 +2,12 @@
+ export default defineConfig({
+   testDir: "tests/browser",
+   workers: 1,
+-  use: { baseURL: "http://127.0.0.1:5173" },
++  use: {
++    baseURL: "http://127.0.0.1:5173",
++    launchOptions: process.env.PLAYWRIGHT_CHROME_EXECUTABLE
++      ? { executablePath: process.env.PLAYWRIGHT_CHROME_EXECUTABLE }
++      : undefined,
++  },
+   webServer: {
+     command: "npm run dev",
+     url: "http://127.0.0.1:5173",
+--- /dev/null
++++ b/dashboard/publisher/test_v6_forward.py
+@@ -0,0 +1,84 @@
++from datetime import datetime, timezone
++import json
++import sqlite3
++
++import pytest
++
++from v6_forward import collect_forward, collect_delivery, quote_evidence
++
++NOW = datetime(2026, 9, 14, 15, 0, tzinfo=timezone.utc)
++
++
++def fixture(tmp_path):
++    state = tmp_path / "source"
++    state.mkdir()
++    (state / "status.json").write_text(json.dumps(dict(schema="v6-forward-status-v1",experimental=True,
++        broker_orders=False,replay=False,status="recorded",phase="complete",checked_at=NOW.isoformat(),
++        model_sha256="a" * 64)))
++    (state / "relay.json").write_text(json.dumps(dict(status="sent",at=NOW.isoformat(),events=3)))
++    quote=dict(contract="TEST261016C00100000",bid=1,ask=1.1,bid_size=1,ask_size=2,
++        received_at=NOW.isoformat(),sip_timestamp_ns=int(NOW.timestamp()*1e9),
++        receipt=dict(complete=True,page_sha256=["b"*64]))
++    p=dict(entry_quote=quote,contract=quote['contract'],return_factor=1.2,size_fraction=.1,
++           opened_at=NOW.isoformat(),rolls=0,strategy="ma")
++    with sqlite3.connect(state / "portfolio.sqlite3") as db:
++        db.executescript('CREATE TABLE metadata(key TEXT,value TEXT); CREATE TABLE positions(key TEXT,symbol TEXT,state TEXT,payload TEXT); CREATE TABLE cycles(bar TEXT,recorded_at TEXT,payload TEXT); CREATE TABLE events(key TEXT,recorded_at TEXT,kind TEXT,payload TEXT); CREATE TABLE outbox(status TEXT);')
++        db.execute("INSERT INTO metadata VALUES('equity','1.02')")
++        for key, s in [('open','open'),('closed','closed')]:
++            db.execute('INSERT INTO positions VALUES(?,?,?,?)',(key,'TEST',s,json.dumps(p)))
++        db.execute('INSERT INTO cycles VALUES(?,?,?)',('2026-09-14 14:30:00',NOW.isoformat(),json.dumps({'outcomes':[{'status':'opened'},{'status':'unfilled'}]})))
++        db.execute("INSERT INTO outbox VALUES('exported')")
++        leg=dict(exit_quote=quote,contract=quote['contract'],return_factor=1.2,reason='exit',trigger_at=NOW.isoformat())
++        db.execute('INSERT INTO events VALUES(?,?,?,?)',('close',NOW.isoformat(),'close',json.dumps(leg)))
++    return state
++
++
++def test_realized_and_open_values_and_delivery_are_distinct(tmp_path):
++    state=fixture(tmp_path)
++    data=collect_forward(state,now=NOW)
++    assert data['realizedContribution']==pytest.approx(.02)
++    assert data['positions'][0]['realizedReturn'] is None
++    assert data['positions'][0]['unrealizedReturn'] is None
++    assert data['positions'][1]['realizedReturn']==pytest.approx(.2)
++    assert data['quoteCoverage']==dict(observed=3,valid=3,withReceipts=3)
++    assert data['recentCycles'][0]['unfilled']==1
++    assert 'sent' not in data['outbox']
++
++
++def test_journal_is_idempotent_and_preserves_failures(tmp_path):
++    state=fixture(tmp_path); journal=tmp_path/'evidence.sqlite3'
++    before=(state/'portfolio.sqlite3').read_bytes()
++    for _ in range(2):
++        data=collect_forward(state,now=NOW,evidence=journal)
++    assert data['history']['samples']==1
++    assert data['history']['uniqueQuotes']==3
++    status=json.loads((state/'status.json').read_text());status['status']='failed'
++    (state/'status.json').write_text(json.dumps(status))
++    assert collect_forward(state,now=NOW,evidence=journal)['history']['failedPassesObserved']==1
++    status['status']='recorded'; (state/'status.json').write_text(json.dumps(status))
++    assert collect_forward(state,now=NOW,evidence=journal)['history']['failedPassesObserved']==1
++    assert (state/'portfolio.sqlite3').read_bytes()==before
++
++
++def test_rejects_replay_and_reports_missing_quote_evidence(tmp_path):
++    state=fixture(tmp_path)
++    data=quote_evidence('x','entry',{})
++    assert not data['valid'] and not data['receiptPresent']
++    status=json.loads((state/'status.json').read_text());status['replay']=True
++    (state/'status.json').write_text(json.dumps(status))
++    with pytest.raises(ValueError,match='forward paper'):
++        collect_forward(state,now=NOW)
++
++
++def test_server_acknowledgments_are_read_from_dispatcher(tmp_path):
++    path=tmp_path/'queue.sqlite3'
++    with sqlite3.connect(path) as db:
++        db.execute('CREATE TABLE v6_notices(status TEXT,created_at TEXT)')
++        db.executemany('INSERT INTO v6_notices VALUES(?,?)',[('sent',NOW.isoformat()),('pending',NOW.isoformat())])
++    assert collect_delivery(path,now=NOW)['counts']=={'sent':1,'pending':1}
++
++
++def test_stale_relay_does_not_claim_current_delivery(tmp_path):
++    state=fixture(tmp_path)
++    data=collect_forward(state,now=datetime(2026,9,15,tzinfo=timezone.utc))
++    assert any('delivery is unconfirmed' in issue for issue in data['issues'])
+--- a/dashboard/README.md
++++ b/dashboard/README.md
+@@ -233,3 +233,37 @@
+ with `python -m pytest publisher -q` using the project virtual environment.
+ The regular browser suite covers all generation views; the Auth emulator
+ suite also verifies that access revocation removes private training content.
++
++## V6 paper portfolio and execution evidence
++
++The V6 Paper tab reads the separate home producer ledger; it never issues broker
++orders or changes the frozen model. Position filters and JSON export share the
++same retained rows. Headline counts cover the full ledger; position, closed-leg
++and cycle tables each retain at most 100 records. Open positions have no current
++valuation. Realized contribution is closed P&L divided by starting capital.
++
++Home publisher configuration (existing schedule):
++
++```
++V6_FORWARD_ROOT=/home/healy/Coding/HealysV6/nn_meta/live/v6_server
++V6_FORWARD_EVIDENCE=/home/healy/.local/state/healylabs-dashboard/v6-forward-evidence.sqlite3
++```
++
++The second path is an append-only sampled status/quote journal, separate from
++trading state and inside the publisher's existing writable state directory.
++Sampling begins when configured; brief transitions between refreshes may be
++missed. Raw-page receipt presence is reported separately from price/time checks.
++Historical raw-page verification and complete roll execution coverage remain open.
++
++The server collector reads `v6_notices` from its existing dispatcher database.
++Until that collector is installed and supplies a fresh capture, the UI reports
++server sends and pending counts as unavailable. Relay transfer alone never counts
++as a confirmed send. Existing Firebase rules and publication/authentication are
++unchanged. Build and deploy hosting through the normal reviewed workflow; source
++implementation alone does not publish the new tab or activate the journal.
++
++For local browser checks using an existing Chrome install:
++
++```
++PLAYWRIGHT_CHROME_EXECUTABLE=/usr/bin/google-chrome-stable npm run test:browser -- tests/browser/forward.spec.ts
++```

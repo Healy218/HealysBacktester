@@ -1,0 +1,12 @@
+[Unit]
+Description=Requested hourly V7-3 progress update in the existing Codex conversation
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/healy/Coding/HealysBacktester
+ExecStart=/home/healy/Coding/HealysBacktester/venv/bin/python /home/healy/Coding/HealysBacktester/scripts/v7_hourly_updates.py
+TimeoutStartSec=120
+MemoryMax=256M
+Nice=15
+UMask=0077
+

@@ -22,6 +22,8 @@ def main():
     parser.add_argument('--policy', type=Path)
     parser.add_argument('--other-instruments', type=Path)
     parser.add_argument('--renames', type=Path)
+    parser.add_argument('--noncash', type=Path,
+                        help='Explicit 7-1 noncash boundary treatments')
     args = parser.parse_args()
     if (not args.output.resolve().is_relative_to(ROOT / 'nn_meta')
             or shutil.disk_usage(ROOT).free < 100 * 1024**3):
@@ -42,7 +44,7 @@ def main():
         merge(json.loads((path / 'inputs.json').read_text()))
     declaration = json.loads((args.inventory / 'declaration.json').read_text())
     merge(declaration['inputs']); merge(declaration['sources'])
-    policy, other, pending = None, [], json.loads((args.actions / 'unresolved.json').read_text())
+    policy, other, noncash, pending = None, [], [], json.loads((args.actions / 'unresolved.json').read_text())
     if args.policy:
         policy = json.loads(args.policy.read_text())
         merge({str(args.policy): sha(args.policy)})
@@ -61,21 +63,54 @@ def main():
         merge(json.loads((args.renames / 'inputs.json').read_text()))
         renames = json.loads((args.renames / 'events.json').read_text())
         pending = json.loads((args.renames / 'unresolved.json').read_text())
+    if args.noncash:
+        doc = verify(args.noncash)
+        merge({str(args.noncash / 'complete.json'): sha(args.noncash / 'complete.json')})
+        merge({str(args.noncash / name): digest for name, digest in doc['files'].items()})
+        noncash = json.loads((args.noncash / 'treatments.json').read_text())
+    # The sealed cash-action parent predates the boundary-treatment consumer;
+    # retain its data files, but bind this rebuilt coverage audit to the
+    # current coverage implementation below.
+    for legacy in ('nn_meta/v7/action_coverage.py', 'nn_meta/v7/portfolio.py'):
+        inputs.pop(legacy, None)
+        inputs.pop(str(ROOT / legacy), None)
     for path in [Path(__file__), *[ROOT / 'nn_meta/v7' / (n + '.py') for n in
             ('action_coverage', 'renames', 'cash_actions', 'ordinary_actions', 'causal_prices', 'storage', 'runtime')]]:
         merge({str(path): sha(path)})
     # Treatment artifacts can share ancestors. Compute the remaining original
     # records from their explicit references, independent of artifact order.
     # coverage_panel below checks missing, overlapping and altered references.
-    resolved = {record_key(r) for t in [*other, *renames] for r in t['replaces']}
+    candidates = json.loads((args.inventory / 'candidates.json').read_text())
+    candidate_by_key = {record_key(r): r for r in candidates}
+    resolved = {record_key(r) for t in [*other, *renames, *noncash] for r in t['replaces']}
     pending = [r for r in json.loads((args.actions / 'unresolved.json').read_text())
                if record_key(r) not in resolved]
+    # A finalized action parent can contain a reconstruction whose effective
+    # session is no longer usable in the selected identity history. Demote that
+    # event to its exact original records instead of binding it to a missing or
+    # mismatched security/date row.
+    history = pd.read_parquet(args.history / 'history.parquet')
+    facts = history.set_index(['security_id', 'source_date'])
+    valid_events, demoted = [], []
+    for event in json.loads((args.actions / 'actions.json').read_text()):
+        action = event['action']
+        day = pd.Timestamp(action['effective_at']).tz_convert('America/New_York').date().isoformat()
+        key = (event['security_id'], day)
+        if (key in facts.index and pd.notna(facts.loc[key].stock_ticker)
+                and facts.loc[key].stock_ticker == event['symbol']):
+            valid_events.append(event)
+        else:
+            demoted.extend(candidate_by_key[record_key(r)] for r in event['replaces'])
+    pending.extend(demoted)
+    pending.extend(candidate_by_key[key] for key in set(candidate_by_key) -
+                   (set(record_key(r) for r in pending) |
+                    {record_key(r) for event in valid_events for r in event['replaces']} |
+                    {record_key(r) for t in [*other, *renames, *noncash] for r in t['replaces']}))
+    pending = list({record_key(r): r for r in pending}.values())
     if any(sha(p) != h for p, h in inputs.items()):
         raise ValueError('Action coverage source changed')
-    panel = coverage_panel(pd.read_parquet(args.history / 'history.parquet'),
-        json.loads((args.inventory / 'candidates.json').read_text()),
-        json.loads((args.actions / 'actions.json').read_text()),
-        pending, policy=policy, other_instruments=other, renames=renames)
+    panel = coverage_panel(history, candidates, valid_events,
+        pending, policy=policy, other_instruments=other, renames=renames, noncash=noncash)
     report = dict(schema='v7-action-coverage-audit-v1', rows=len(panel),
         securities=panel.security_id.nunique(), sessions=panel.source_date.nunique(),
         statuses=panel.coverage_status.value_counts().to_dict(),

@@ -81,7 +81,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True,
                         help="Security output root, e.g. nn_meta/validation/.../BBG...")
     parser.add_argument("--minutes", type=int, nargs="+", choices=(1, 5, 15, 30),
-                        default=(1, 5, 15, 30))
+                        default=(5, 15, 30))
     parser.add_argument("--variants", type=int, default=2817,
                         help="Expected catalog variants per timeframe")
     parser.add_argument("--interval", type=float, default=5.0,

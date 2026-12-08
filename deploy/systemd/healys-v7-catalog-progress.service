@@ -1,0 +1,12 @@
+[Unit]
+Description=Healy V7 full catalog hourly progress report
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/healy/Coding/HealysBacktester
+ExecStart=/home/healy/Coding/HealysBacktester/venv/bin/python -m scripts.watch_v7_catalog --output /home/healy/Coding/HealysBacktester/nn_meta/validation/v7-2-full-catalog-20260922-rebuild-5-15-30 --history /home/healy/Coding/HealysBacktester/nn_meta/validation/v7-security-history-20260918-7-2-current --telegram
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=10min
+UMask=0077

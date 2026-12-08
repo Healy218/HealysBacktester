@@ -11,18 +11,20 @@ from nn_meta.v7.rows import FeatureRows, schema, DAILY, FEATURE_NAMES, NUMERIC_F
 def fixture():
     index = pd.date_range('2022-03-07T14:30Z', periods=120, freq='min')
     close = np.arange(120) + 100.
-    bars = pd.DataFrame({'Open': close, 'High': close + 1, 'Low': close - 1, 'Close': close, 'Volume': 100.}, index=index)
+    minute_bars = pd.DataFrame({'Open': close, 'High': close + 1, 'Low': close - 1, 'Close': close, 'Volume': 100.}, index=index)
+    bars = minute_bars.resample('5min', origin=index[0]).agg(
+        {'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last', 'Volume': 'sum'}).dropna()
     calendar = {'timezone': 'America/New_York', 'coverage_start': '2022-03-07', 'coverage_end': '2022-03-07',
                 'sessions': [{'date': '2022-03-07', 'open': '09:30', 'close': '16:00'}]}
-    context = chart_context(bars, bars, calendar, 1)
-    tv = pd.DataFrame(0., index=index, columns=FEATURE_NAMES)
+    context = chart_context(bars, minute_bars, calendar, 5)
+    tv = pd.DataFrame(0., index=bars.index, columns=FEATURE_NAMES)
     daily = pd.DataFrame([{**dict.fromkeys(DAILY, .2), 'source_date': '2022-03-04', 'security_id': 'SPY-id'}],
                          index=pd.DatetimeIndex(['2022-03-07T14:30Z']))
-    variant = next(r for r in registered_catalog(['SPY'])['records'] if r['strategy'] == 'ma' and r['signal_minutes'] == 1)
-    clock = index[100]
+    variant = next(r for r in registered_catalog(['SPY'])['records'] if r['strategy'] == 'ma' and r['signal_minutes'] == 5)
+    clock = bars.index[20]
     ticks = {**dict.fromkeys(NUMERIC_FEATURES, .3), 'option_tick_status': 'covered', 'symbol': 'SPY',
              'contract': 'SPY220309C00420000', 'window_start_ns': clock.value,
-             'window_end_ns': clock.value + 60_000_000_000, 'decision_close_ns': clock.value + 60_000_000_000}
+             'window_end_ns': clock.value + 5 * 60_000_000_000, 'decision_close_ns': clock.value + 5 * 60_000_000_000}
     return bars, context, technical(bars, context), tv, daily, variant, clock, ticks
 
 
@@ -32,11 +34,11 @@ def test_full_schema_includes_original_features_and_actual_ma_parameter_values()
     row = builder.row(variant=variant, bar_at=clock, right='C', target_dte=1, bars_since_previous_signal=7,
                       ticks=ticks, raw_spot=400., raw_spot_available_ns=ticks['decision_close_ns'])
     fast, slow = variant['params']['fast_window'], variant['params']['slow_window']
-    assert len(row) == len(set(schema())) == 222
+    assert len(row) == len(set(schema())) == 221
     assert row.ma_gap == pytest.approx((bars.Close.rolling(fast).mean()[clock] - bars.Close.rolling(slow).mean()[clock]) / bars.Close[clock])
     assert row.ma_gap != tech.ma_gap[clock]
     assert row.param_fast_window == fast and row.param_slow_window == slow
-    assert row.timeframe_1 == 1 and row.timeframe_5 == 0 and row.sec_idx_etf == 1
+    assert row.timeframe_5 == 1 and row.timeframe_15 == 0 and row.timeframe_30 == 0 and row.sec_idx_etf == 1
     assert row.dte_frac == pytest.approx(2 / 9)
     assert row.moneyness == pytest.approx(np.log(420 / 400))
     assert row.attrs['actual_dte'] == 2 and row.attrs['target_dte'] == 1

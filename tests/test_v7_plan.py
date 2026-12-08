@@ -42,4 +42,4 @@ def test_v7_has_new_history_and_no_inherited_training_split_or_readiness():
     assert plan["evaluation_policy"]["inherit_v6_dates"] is False
     assert plan["ready_for_build"] is False
     assert plan["execution"]["synthetic_historical_spreads"] is False
-    assert plan["catalog"]["signal_minutes"] == [1, 5, 15, 30]
+    assert plan["catalog"]["signal_minutes"] == [5, 15, 30]

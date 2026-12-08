@@ -69,7 +69,7 @@ def ma_batches(shared, variants, *, batch_columns=32, working_bytes=128 * 1024**
 
 
 def signal_batches(bars, variants, *, sources=None, batch_columns=32,
-                   working_bytes=128*1024**2):
+                   working_bytes=128*1024**2, strategy_cache=None):
     """Every registered variant, bounded output columns and shared source frames.
 
     MA shares all windows; remaining legacy variants retain exact single/sweep
@@ -77,7 +77,7 @@ def signal_batches(bars, variants, *, sources=None, batch_columns=32,
     No optimization winner or event cap is applied.
     """
     from nn_meta.multitimeframe_catalog import registered_catalog
-    from nn_meta.proposals import single_signals
+    from nn_meta.proposals import single_signals, sweep_signals
     from nn_meta.tradingview_proposals import SOURCE_METADATA
     variants=list(variants)
     if not variants or len({v['signal_minutes'] for v in variants})!=1:
@@ -90,6 +90,8 @@ def signal_batches(bars, variants, *, sources=None, batch_columns=32,
     ma=[v for v in variants if v['strategy']=='ma']
     if ma:yield from ma_batches(SharedIndicators(bars.Close),ma,batch_columns=width,working_bytes=working_bytes)
     remaining=[v for v in variants if v['strategy']!='ma']
+    if strategy_cache is None:
+        strategy_cache = {}
     for first in range(0,len(remaining),width):
         records=remaining[first:first+width];arrays=[[] for _ in range(4)]
         for record in records:
@@ -108,7 +110,10 @@ def signal_batches(bars, variants, *, sources=None, batch_columns=32,
                 else:columns=['bull_signal','bear_signal','bear_signal','bull_signal']
                 frames=tuple(frame[[c]] for c in columns)
             else:
-                frames=single_signals(strategy,bars,record['params'])
+                if strategy not in strategy_cache:
+                    strategy_cache[strategy] = sweep_signals(strategy, bars)
+                frames=single_signals(strategy, bars, record['params'],
+                                      precomputed=strategy_cache[strategy])
             for out,frame in zip(arrays,frames):
                 if frame is None:out.append(np.zeros(len(bars),dtype=bool));continue
                 if len(frame.columns)!=1 or not frame.index.equals(bars.index) or frame.isna().any().any():

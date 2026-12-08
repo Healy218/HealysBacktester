@@ -155,7 +155,7 @@ def test_action_assumption_survives_feature_epoch_and_proposal_construction():
     expected, raw, split, calendar = chart_fixture()
     fields = asdict(split); fields['available_at'] = split.effective_at
     action = ReconstructionAction(**fields, admission_policy_identity='declared-policy')
-    chart = CausalFeatures(raw, [action], calendar, security_id='fixture', minutes=1,
+    chart = CausalFeatures(raw, [action], calendar, security_id='fixture', minutes=5,
         start='2022-03-15', end='2022-03-16')
     assert chart.history.actions[0].admission_basis == BASIS
     for left, right in zip(chart.epochs(), expected.epochs()):

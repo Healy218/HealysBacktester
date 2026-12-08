@@ -53,7 +53,7 @@ def _parents(stores, chain_root):
 
 
 def build_entry_demand(path, stores, chain_root, *, reserve_bytes,
-                       max_quote_age_ns=30_000_000_000, expected_timeframes=(1,5,15,30)):
+                       max_quote_age_ns=30_000_000_000, expected_timeframes=(5,15,30)):
     """Collapse repeated variant decisions on disk, preserving their full census."""
     from nn_meta.v7.chain import ObservedChain
     from nn_meta.v7.provenance import runtime_manifest

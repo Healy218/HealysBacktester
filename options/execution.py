@@ -75,10 +75,14 @@ class Execution:
         self.require_raw_spot = bool(options_config.get("REQUIRE_RAW_SPOT", False))
         self.decision_selector = None
         if options_config.get("DECISION_CHAIN_POLICY") is not None:
-            from nn_meta.decision_contracts import DecisionContractSelector, POLICY_VERSION
-            if options_config["DECISION_CHAIN_POLICY"] != POLICY_VERSION:
-                raise ValueError("unknown decision-time option selection policy")
-            self.decision_selector = DecisionContractSelector(provider, moneyness=self.moneyness)
+            from nn_meta.decision_contracts import DecisionContractSelector
+            self.decision_selector = DecisionContractSelector(provider, moneyness=self.moneyness,
+                policy=options_config["DECISION_CHAIN_POLICY"])
+        from nn_meta.decision_contracts import SHORT_DTE_POLICY
+        self.short_dte = options_config.get("DECISION_CHAIN_POLICY") == SHORT_DTE_POLICY
+        if self.short_dte and (self.fill_same_bar or interval != "15m"):
+            raise ValueError("short-DTE research requires causal 15m aggregate fills")
+        self.selection_audit = []
         self._chain_cache: dict = {}
         self._bars_cache: dict = {}
         self._bars_windows: dict = {}
@@ -158,6 +162,9 @@ def execute_variant(ex: Execution, stock_trades, und_close, und_index_utc,
     n_rolls = 0
     capped = False
     last_stitched: Optional[pd.Timestamp] = None
+    short_dte = getattr(ex, "short_dte", False)
+    if short_dte:
+        ex.selection_audit = []
 
     for t_i, (ent_ts, ext_ts, direction) in enumerate(stock_trades):
         if progress:
@@ -177,20 +184,34 @@ def execute_variant(ex: Execution, stock_trades, und_close, und_index_utc,
         hops = 0
 
         while cur is not None and hops <= ex.max_rolls and len(blotter) < ex.max_fills:
-            as_of = cur.date()
+            decision = cur + pd.Timedelta(minutes=15) if short_dte else cur
+            as_of = decision.date()
             spot_hist = und_close[und_index_utc <= cur]
             if spot_hist.empty:
                 break
             spot = float(spot_hist.iloc[-1])
             contract = ex.select(as_of, right, spot, target_dte, spot_basis=spot_basis)
+            attempt = None
+            if short_dte:
+                attempt = {**ex.decision_selector.last_selection, "trade_idx": t_i,
+                    "roll_index": hops, "decision_ts": str(decision), "status": "no_contract"}
+                ex.selection_audit.append(attempt)
             if contract is None:
                 logger.warning(f"[{_TAG}] no contract for {ex.symbol} {right} "
                                f"@ {as_of} ({target_dte} DTE)")
                 break
+            if short_dte:
+                from options.data.provider import parse_occ_symbol
+                actual_dte = (parse_occ_symbol(contract.symbol)[1] - as_of).days
+                if not 1 <= actual_dte <= 9:
+                    raise ValueError("resolved entry/roll violates actual 1–9 DTE")
+                attempt.update(actual_dte=actual_dte, status="missing_bars")
             bars = ex.bars(contract.symbol, as_of,
                            min(contract.expiration + timedelta(days=1), ex.end_d))
             if bars.empty:
                 break
+            if short_dte:
+                attempt["status"] = "no_eligible_fill"
 
             # Roll selection also reads cur's stock Close, so its option fill
             # must occur after that bar. Same-bar roll opens previously used a
@@ -201,6 +222,9 @@ def execute_variant(ex: Execution, stock_trades, und_close, und_index_utc,
                     and bars.index[epos] <= last_stitched:
                 epos += 1
             if epos >= len(bars):
+                break
+            if short_dte and not 1 <= (contract.expiration - bars.index[epos].date()).days <= 9:
+                attempt["status"] = "fill_outside_actual_dte"
                 break
             xpos = int(bars.index.searchsorted(exit_target, side="right")) - 1
             xpos = min(max(xpos, epos), len(bars) - 1)
@@ -235,6 +259,11 @@ def execute_variant(ex: Execution, stock_trades, und_close, und_index_utc,
                 leg["bar_close_ts"] = close_ts.to_numpy()
                 leg["bar_close"] = chunk["Close"].to_numpy(dtype=float)
             blotter.append(leg)
+            if short_dte:
+                # Keep flat, durable per-leg evidence separately from mark arrays.
+                attempt.update(status="filled", **leg)
+                for field in ("bar_ts", "bar_close_ts", "bar_close"):
+                    attempt.pop(field, None)
 
             # contract ran out before the stock trade exited -> roll
             if chunk.index[-1] < exit_target and hops < ex.max_rolls:
@@ -325,6 +354,8 @@ def execute_trade_returns(ex: Execution, stock_trades, und_close, und_index_utc,
                 "fill_lag_s": float((fill_ts - signal_ts).total_seconds()),
             })
         records.append(rec)
+        if getattr(ex, "short_dte", False):
+            rec["selection_audit"] = [a for a in ex.selection_audit if a["trade_idx"] == t_i]
 
     n_exec = sum(r["executed"] for r in records)
     meta = {

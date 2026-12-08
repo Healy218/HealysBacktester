@@ -417,7 +417,7 @@ def build_symbol_rows(symbol: str, spec_entry: dict, provider,
                     "und_period_return": und_ret,
                     # context features
                     "dir_short": float(r["direction"]),
-                    "dte_frac": dte / max(config.DTE_GRID),
+                    "dte_frac": dte / (45 if config.SHORT_DTE else max(config.DTE_GRID)),
                     "prem_spot": (prem / raw_spot) if prem is not None else np.nan,
                     # Target ATM moneyness is knowable at decision time.
                     # Executed strike remains provenance, never a feature.
@@ -425,6 +425,8 @@ def build_symbol_rows(symbol: str, spec_entry: dict, provider,
                     "bars_since_signal": float(np.log1p(gaps[i])),
                     **{k: frow.get(k, np.nan) for k in feats.columns},
                 })
+                if config.SHORT_DTE:
+                    rows[-1]["selection_audit_json"] = json.dumps(r["selection_audit"], sort_keys=True)
         fam_df = pd.DataFrame(rows)
         if config.V6_EXPANDED and not fam_df.empty:
             from nn_meta.v6_expansion import from_environment

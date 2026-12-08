@@ -27,7 +27,7 @@ def schema():
     numeric = sorted({key for r in records for key, value in r['params'].items() if isinstance(value, (int, float))})
     setups = sorted({r['params']['setup_identity'] for r in records if 'setup_identity' in r['params']})
     return (*TECHNICAL, *DAILY, *TRADE, *(f'strat_{s}' for s in strategies), *(f'sec_{s}' for s in SECTORS),
-            *FEATURE_NAMES, *NUMERIC_FEATURES, *(f'timeframe_{m}' for m in (1, 5, 15, 30)),
+            *FEATURE_NAMES, *NUMERIC_FEATURES, *(f'timeframe_{m}' for m in (5, 15, 30)),
             *(f'param_{key}' for key in numeric), *(f'param_setup_{name}' for name in setups))
 
 

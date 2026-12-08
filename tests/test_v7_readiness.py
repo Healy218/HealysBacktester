@@ -7,7 +7,7 @@ import pytest
 from nn_meta.v7.context import chart_context
 
 
-def sample(minutes=1):
+def sample(minutes=5):
     dates=['2022-03-07','2022-03-08']
     calendar={'timezone':'America/New_York','coverage_start':dates[0], 'coverage_end':dates[-1],
               'sessions':[{'date':d,'open':'09:30','close':'16:00'} for d in dates]}
@@ -19,7 +19,7 @@ def sample(minutes=1):
     return bars,raw,calendar
 
 
-@pytest.mark.parametrize('minutes',[1,5,15,30])
+@pytest.mark.parametrize('minutes',[5,15,30])
 def test_context_prefix_and_exact_minute_opening_range(minutes):
     bars,raw,calendar=sample(minutes);ctx=chart_context(bars,raw,calendar,minutes)
     cut=len(bars)//2-2
@@ -39,7 +39,7 @@ def test_missing_opening_minute_is_not_filled():
     assert ctx['opening'].or_done.iloc[13:].all()
 
 
-@pytest.mark.parametrize('minutes',[1,5,15,30])
+@pytest.mark.parametrize('minutes',[5,15,30])
 def test_all_source_features_and_registered_families(minutes):
     from nn_meta.v7.features import source_frames,project,technical
     from nn_meta.v7.signals import signal_batches
@@ -61,7 +61,7 @@ def test_all_source_features_and_registered_families(minutes):
         assert all(f.index.equals(bars.index) for f in frames)
 
 
-@pytest.mark.parametrize('minutes',[1,5,15,30])
+@pytest.mark.parametrize('minutes',[5,15,30])
 def test_all_source_projections_preserve_history_prefix(minutes):
     from nn_meta.v7.features import source_frames,project
     bars,raw,calendar=sample(minutes)
@@ -80,7 +80,7 @@ def test_legacy_full_parameter_batches_match_single_and_batch_width():
     from nn_meta.multitimeframe_catalog import registered_catalog
     from nn_meta.proposals import single_signals
     bars,_,_=sample(1)
-    variants=[r for r in registered_catalog(['SPY'])['records'] if r['signal_minutes']==1
+    variants=[r for r in registered_catalog(['SPY'])['records'] if r['signal_minutes']==5
               and r['strategy'] in ('ma','rsi','macd','bbands','stoch','volume','elliott','supertrend','tv_rating','squeeze','keltner','bbw_squeeze')]
     # Full 2,804 legacy grid, not one representative per family.
     def collect(width):

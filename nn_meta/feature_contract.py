@@ -22,6 +22,8 @@ CONTRACT_VERSION = (("2026-09-06-tv13-option-ticks-unverified-v1"
                      else "2026-09-06-tv13-option-ticks-v4")
                     if os.environ.get("NN_META_V6_EXPANDED", "0") == "1"
                     else "2026-09-06-raw-spot-v3")
+if os.environ.get("NN_META_SHORT_DTE", "0") == "1":
+    CONTRACT_VERSION += "-actual-1-9-v1"
 
 
 def baseline_spec_fingerprint(spec: dict) -> str:

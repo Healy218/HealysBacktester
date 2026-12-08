@@ -17,7 +17,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--active',type=Path,default=ROOT/'docs/specs/V7_ACTIVE_INPUTS_20220315_OPTION_RISK.json')
     parser.add_argument('--proposal-root',type=Path,required=True,
-                        help='One security directory containing 1/5/15/30 stores')
+                        help='One security directory containing 5/15/30 stores')
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--export',type=Path,required=True)
     args=parser.parse_args()
@@ -27,7 +27,7 @@ def main():
     chain=ROOT/active['chain']
     if sha(chain/'complete.json')!=active['chain_receipt_sha256']:
         raise ValueError('Observed chain differs from active scope')
-    stores=[StoredProposals(args.proposal_root/str(m)/'proposals') for m in (1,5,15,30)]
+    stores=[StoredProposals(args.proposal_root/str(m)/'proposals') for m in (5,15,30)]
     for store in stores:
         if not any(Path(p).resolve()==args.active.resolve() and h==sha(args.active)
                    for p,h in store.features.declaration['inputs'].items()):

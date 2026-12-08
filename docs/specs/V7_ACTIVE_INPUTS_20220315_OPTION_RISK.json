@@ -16,8 +16,8 @@
   "option_paper_pricing": "docs/specs/V7_OPTION_RISK_20260916.json",
   "option_paper_pricing_sha256": "20f6526f7bd4824283d2d85d79174a8077d999043fb86bb1aff7f64f6c18417d",
   "plan": "nn_meta/research_plans/v7-20220315-20260914-no-otc/plan.json",
-  "plan_file_sha256": "8b804b94db67b328651ce9707c5e008a4f053e8920bc009c6da9b536b5fac0a0",
-  "plan_sha256": "fa982cc6d715d277c8d204fd8b36e0ef789ecda146111e86a070ec9396184f1f",
+  "plan_file_sha256": "54d6104a69a64b294c1ed6ad85ad49312560274349d5a47ecc59af9483a8b349",
+  "plan_sha256": "b525238bd96a19cfcc8dbb93776bb8ae2eae5c7f44b412ef62a8df2081c18ebd",
   "quote_inputs": null,
   "readiness_evidence": {},
   "requires_rebuild": [
@@ -38,6 +38,7 @@
   "sector_inputs": "nn_meta/validation/v7-sectors-20260916-final",
   "sector_receipt_sha256": "23a95086cb48fa6e0f14cb3ae4f7e9e499264c3378c3d6f6f2df575777d78230",
   "study_scope": "Conditional on user-directed ex-post issuer exclusions; not an unrestricted historical universe.",
+  "timeframe_scope": "5/15/30-minute signals; one-minute observed option execution",
   "universe": "nn_meta/validation/v7-universe-no-otc-20260916",
   "universe_exclusions": "docs/specs/V7_UNIVERSE_EXCLUSIONS_20260916.json",
   "universe_exclusions_sha256": "5ee1e4b109bba5b457b4c0afbe9b4e3054f0119715723b3d27314f0167f4fcd6",

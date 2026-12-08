@@ -1,0 +1,217 @@
+<title>HealysBacktester Code Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: a drafting-table gallery. Header with tabs; each view is a caption, a pan/zoom Graphviz sheet, and notes. */
+:root {
+  --bg: #f3f5f7; --panel: #ffffff; --ink: #17202b; --muted: #5b6878; --line: #d9dfe6;
+  --accent: #1f5fbf; --chip: #eef1f5;
+  --k-module: #2f6fd6; --k-script: #c9781a; --k-test: #8a94a3; --k-store: #1d8a5c; --k-unit: #7a4cc2;
+  --edge: #8995a3; --cluster: #c5ccd5; --ok: #1d8a5c; --warn: #b26b00;
+  --f-display: "Space Grotesk", "IBM Plex Sans", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141a; --panel: #161d25; --ink: #e3e9f0; --muted: #93a1b1; --line: #2a3440;
+    --accent: #6ea4ff; --chip: #1f2833; --k-module: #6aa2ff; --k-script: #e9a24a; --k-test: #8d98a6;
+    --k-store: #45c58d; --k-unit: #ad8af2; --edge: #5f6b79; --cluster: #34404d; --ok: #45c58d; --warn: #e3a33b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141a; --panel: #161d25; --ink: #e3e9f0; --muted: #93a1b1; --line: #2a3440;
+  --accent: #6ea4ff; --chip: #1f2833; --k-module: #6aa2ff; --k-script: #e9a24a; --k-test: #8d98a6;
+  --k-store: #45c58d; --k-unit: #ad8af2; --edge: #5f6b79; --cluster: #34404d; --ok: #45c58d; --warn: #e3a33b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 14px; line-height: 1.5; }
+.wrap { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header { padding-block: 14px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+.titlerow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; }
+h1 { font-family: var(--f-display); font-weight: 600; font-size: 1.35rem; margin: 0; letter-spacing: -0.01em; }
+.meta { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.meta code, .mono { font-family: var(--f-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+nav { display: flex; gap: 2px; margin-top: 8px; overflow-x: auto; }
+nav a { padding: 8px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; font-weight: 500; }
+nav a:hover { color: var(--ink); }
+nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+a:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { padding-block: 16px 32px; }
+.cap { max-width: 78ch; color: var(--muted); margin: 0 0 10px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; }
+.bar select, .bar button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+.bar button:hover { border-color: var(--accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 9px; border: 1.6px solid; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.legend b { display: inline-block; width: 18px; border-top: 1.6px solid; margin-right: 5px; vertical-align: 3px; }
+.sheet { position: relative; height: min(76vh, 860px); min-height: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.sheet svg { width: 100%; height: 100%; display: block; }
+.sheet .hint { position: absolute; right: 10px; bottom: 8px; font-size: 11.5px; color: var(--muted); pointer-events: none; }
+
+/* Re-theme Graphviz output through its class names */
+.sheet svg text { fill: var(--ink); font-family: Helvetica, Arial, sans-serif; }
+.sheet svg .cluster > text, .sheet svg .edge text { fill: var(--muted); }
+.sheet svg .cluster path, .sheet svg .cluster polygon { stroke: var(--cluster); fill: none; }
+.sheet svg .node path, .sheet svg .node polygon, .sheet svg .node ellipse { fill: var(--panel); }
+.sheet svg .k-module path, .sheet svg .k-module polygon { stroke: var(--k-module); }
+.sheet svg .k-script path, .sheet svg .k-script polygon { stroke: var(--k-script); }
+.sheet svg .k-test path, .sheet svg .k-test polygon { stroke: var(--k-test); }
+.sheet svg .k-store path, .sheet svg .k-store polygon { stroke: var(--k-store); }
+.sheet svg .k-unit path, .sheet svg .k-unit polygon { stroke: var(--k-unit); }
+.sheet svg .edge path { stroke: var(--edge); }
+.sheet svg .edge polygon { stroke: var(--edge); fill: var(--edge); }
+.sheet svg .e-write path, .sheet svg .e-read path { stroke: var(--k-store); }
+.sheet svg .e-write polygon, .sheet svg .e-read polygon { stroke: var(--k-store); fill: var(--k-store); }
+.sheet svg .e-launch path { stroke: var(--k-unit); }
+.sheet svg .e-launch polygon { stroke: var(--k-unit); fill: var(--k-unit); }
+.sheet svg .node:hover path, .sheet svg .node:hover polygon { stroke-width: 2.6; }
+.sheet svg .edge:hover path { stroke: var(--accent); stroke-width: 2.4; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+.card h2 { font-family: var(--f-display); font-size: 1.02rem; margin: 0 0 4px; font-weight: 600; text-wrap: balance; }
+.card p { margin: 4px 0 8px; }
+.big { font-family: var(--f-display); font-size: 1.7rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.big small { font-size: 0.85rem; color: var(--muted); font-weight: 500; font-family: var(--f-body); }
+.note { color: var(--muted); font-size: 12.5px; }
+ul.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+ul.list li { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; min-width: 0; }
+ul.list li > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.n { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin-top: 6px; }
+.sev { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; margin-bottom: 6px; }
+.sev.high { color: var(--warn); } .sev.med { color: var(--accent); } .sev.info { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header>
+  <div class="wrap">
+    <div class="titlerow">
+      <h1>HealysBacktester Code Map</h1>
+      <span class="meta" id="meta"></span>
+    </div>
+    <nav id="tabs" aria-label="Views"></nav>
+  </div>
+</header>
+<main class="wrap" id="main"></main>
+
+<script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js"></script>
+<script>
+const PAGE = /*__PAGE__*/null;
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const F = PAGE.findings;
+const D = Object.fromEntries(PAGE.diagrams.map((d) => [d.key, d]));
+const pkgs = PAGE.diagrams.filter((d) => d.key.startsWith("pkg-"));
+const TABS = [["findings", "Refactor targets"], ["architecture", "Library architecture"], ["lines", "Research lines"], ["live", "Live jobs"], ["dvc", "DVC pipelines"], ["packages", "Package internals"]].filter(([k]) => k === "findings" || k === "packages" ? (k !== "packages" || pkgs.length) : D[k]);
+
+const t = new Date(PAGE.generated);
+document.getElementById("meta").innerHTML = `${PAGE.counts.files.toLocaleString()} files · ${PAGE.counts.imports.toLocaleString()} import links · ${PAGE.counts.units} systemd units · built ${esc(t.toISOString().slice(0, 16).replace("T", " "))} UTC from <code>${esc(PAGE.commit)}</code>${PAGE.dirty ? " with uncommitted changes" : ""}`;
+document.getElementById("tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}">${esc(l)}</a>`).join("");
+
+const LEGEND = `<div class="legend">
+  <span><i style="border-color:var(--k-unit)"></i>systemd timer</span><span><i style="border-color:var(--k-script)"></i>script / DVC stage</span>
+  <span><i style="border-color:var(--k-module)"></i>library module</span><span><i style="border-color:var(--k-store)"></i>data directory</span>
+  <span><b style="border-color:var(--edge)"></b>imports</span><span><b style="border-color:var(--k-store)"></b>writes</span><span><b style="border-color:var(--k-store);border-top-style:dashed"></b>reads</span></div>`;
+
+let pz = null;
+function sheet(d, extra = "") {
+  return `<p class="cap">${esc(d.caption)}</p>
+    <div class="bar">${extra}<button type="button" id="zin">Zoom in</button><button type="button" id="zout">Zoom out</button><button type="button" id="zfit">Fit</button>${LEGEND}</div>
+    <div class="sheet" id="sheet">${d.svg}<div class="hint">Drag to pan · scroll or pinch to zoom · hover a box for its full name</div></div>`;
+}
+function mountZoom() {
+  if (pz) { try { pz.destroy(); } catch (e) {} pz = null; }
+  const svg = document.querySelector("#sheet svg"); if (!svg) return;
+  svg.removeAttribute("width"); svg.removeAttribute("height");
+  if (window.svgPanZoom) {
+    pz = svgPanZoom(svg, { zoomScaleSensitivity: 0.35, minZoom: 0.2, maxZoom: 30, fit: true, center: true, dblClickZoomEnabled: true });
+    document.getElementById("zin").onclick = () => pz.zoomIn();
+    document.getElementById("zout").onclick = () => pz.zoomOut();
+    document.getElementById("zfit").onclick = () => { pz.resize(); pz.fit(); pz.center(); };
+  }
+}
+
+const list = (arr, f, n = 12) => `<ul class="list">${arr.slice(0, n).map(f).join("")}</ul>${arr.length > n ? `<details><summary>${arr.length - n} more</summary><ul class="list">${arr.slice(n).map(f).join("")}</ul></details>` : ""}`;
+const kl = (x) => `${(x / 1000).toFixed(1)}k`;
+
+function findingsView() {
+  const total = F.loc.module + F.loc.script + F.loc.test;
+  const unreachLoc = F.unreachable.reduce((s, n) => s + n.loc, 0);
+  const testOnlyLoc = F.test_only.reduce((s, n) => s + n.loc, 0);
+  return `<p class="cap">Signals for a cleanup, computed from the same static parse as the diagrams. Each is a candidate to look at, not a verdict: files can still be run with <span class="mono">python -m</span> or from another repo.</p>
+  <div class="cards">
+    <div class="card"><span class="sev info">Scope</span><h2>What actually runs</h2>
+      <div class="big">${F.live.files} <small>of ${PAGE.counts.files.toLocaleString()} files · ${kl(F.live.loc)} of ${kl(total)} lines</small></div>
+      <p>Files reachable from the ${F.live.timers.length} enabled timers, following imports. Everything else is research history, tests, or tooling.</p>
+      <p class="note mono">${F.live.timers.map((u) => esc(u.replace("healys-", ""))).join(" · ")}</p></div>
+
+    <div class="card"><span class="sev high">High</span><h2>Copied scripts with version suffixes</h2>
+      <div class="big">${F.copies_files} <small>files in ${F.copies.length} families</small></div>
+      <p>Script families kept as <span class="mono">_v2 … _v8</span> copies instead of one script with options. Keep the newest, move shared code into the library, archive the rest.</p>
+      ${list(F.copies, (c) => `<li><span class="mono">${esc(c.base.replace("scripts.", ""))}</span><span class="n">${c.files.length} copies</span></li>`, 8)}</div>
+
+    <div class="card"><span class="sev high">High</span><h2>Library code living in scripts/</h2>
+      <div class="big">${F.script_to_script} <small>script → script imports</small></div>
+      <p>Scripts that other scripts import are libraries in the wrong folder. Moving them into a package removes the <span class="mono">sys.path.insert</span> chains.</p>
+      ${list(F.script_hubs, (h) => `<li><span class="mono">${esc(h.id.replace("scripts.", ""))}</span><span class="n">${h.importers} importers · ${h.loc.toLocaleString()} lines</span></li>`, 8)}</div>
+
+    <div class="card"><span class="sev high">High</span><h2>Library modules that import scripts</h2>
+      <div class="big">${F.inversions.length} <small>inverted links</small></div>
+      <p>Library code reaching up into <span class="mono">scripts/</span>. These block moving or deleting scripts and are the first links to cut.</p>
+      ${list(F.inversions, (e) => `<li><span class="mono">${esc(e.source)} → ${esc(e.target.replace("scripts.", "scripts/"))}</span></li>`, 10)}</div>
+
+    <div class="card"><span class="sev med">Medium</span><h2>Code loaded by file path</h2>
+      <div class="big">${F.dynamic.length} <small>run-time loads outside tests</small></div>
+      <p>Files pulled in with <span class="mono">importlib</span> by path instead of a normal import. Renaming or moving the target breaks these only at run time, so they belong in the library too.</p>
+      ${list(F.dynamic, (e) => `<li><span class="mono">${esc(e.source.replace("scripts.", "scripts/"))} → ${esc(e.target.replace("scripts.", "scripts/"))}</span></li>`, 8)}</div>
+
+    <div class="card"><span class="sev med">Medium</span><h2>Library modules nothing uses</h2>
+      <div class="big">${F.unreachable.length} <small>files · ${kl(unreachLoc)} lines</small></div>
+      <p>Not reachable from any script, unit or test. Candidates to delete or archive.</p>
+      ${list(F.unreachable, (n) => `<li><span class="mono">${esc(n.id)}</span><span class="n">${n.loc.toLocaleString()}</span></li>`, 10)}</div>
+
+    <div class="card"><span class="sev med">Medium</span><h2>Library modules only tests use</h2>
+      <div class="big">${F.test_only.length} <small>files · ${kl(testOnlyLoc)} lines</small></div>
+      <p>No script or unit reaches them; only their tests do. Either an entry point is missing or the module and its tests can go together.</p>
+      ${list(F.test_only, (n) => `<li><span class="mono">${esc(n.id)}</span><span class="n">${n.loc.toLocaleString()}</span></li>`, 10)}</div>
+
+    <div class="card"><span class="sev info">Tidy-up</span><h2>Enabled timers with nothing left to run</h2>
+      <div class="big">${F.spent_timers.length}</div>
+      <p>Still enabled, but each one's only scheduled run is a date that has passed, so they will not fire again. Disabling them is cosmetic.</p>
+      ${list(F.spent_timers, (u) => `<li><span class="mono">${esc(u.unit)}</span><span class="n">${esc(u.when)}</span></li>`, 6)}</div>
+
+    <div class="card"><span class="sev info">Hot spots</span><h2>Most depended-on modules</h2>
+      <p>Non-test importers. Changes here reach the most code, so they need the strongest tests before any refactor.</p>
+      ${list(F.hubs, (h) => `<li><span class="mono">${esc(h.id)}</span><span class="n">${h.importers}</span></li>`, 10)}</div>
+
+    <div class="card"><span class="sev info">Hot spots</span><h2>Largest files</h2>
+      <p>Long files are usually several modules sharing one name; splitting them shortens import chains.</p>
+      ${list(F.largest, (n) => `<li><span class="mono">${esc(n.id)}</span><span class="n">${n.loc.toLocaleString()} lines</span></li>`, 10)}</div>
+  </div>`;
+}
+
+let curPkg = pkgs[0]?.key;
+function route() {
+  let v = (location.hash || "#findings").slice(1);
+  if (!TABS.some(([k]) => k === v)) v = "findings";
+  document.querySelectorAll("#tabs a").forEach((a) => { if (a.getAttribute("href") === "#" + v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  const main = document.getElementById("main");
+  if (v === "findings") { if (pz) { try { pz.destroy(); } catch (e) {} pz = null; } main.innerHTML = findingsView(); return; }
+  if (v === "packages") {
+    const pick = `<select id="pkg" aria-label="Package">${pkgs.map((d) => `<option value="${esc(d.key)}"${d.key === curPkg ? " selected" : ""}>${esc(d.title)}</option>`).join("")}</select>`;
+    main.innerHTML = sheet(D[curPkg], pick);
+    document.getElementById("pkg").onchange = (ev) => { curPkg = ev.target.value; route(); };
+  } else {
+    main.innerHTML = sheet(D[v]);
+  }
+  mountZoom();
+}
+window.addEventListener("hashchange", route);
+window.addEventListener("resize", () => { if (pz) { pz.resize(); } });
+route();
+</script>

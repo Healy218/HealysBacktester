@@ -1,0 +1,11 @@
+[Unit]
+Description=Dispatch due half-hour session updates; retry while session is busy
+
+[Timer]
+OnCalendar=*-*-* *:*:15
+AccuracySec=1s
+Persistent=false
+Unit=healys-v6-session-updates.service
+
+[Install]
+WantedBy=timers.target

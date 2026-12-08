@@ -1,0 +1,12 @@
+[Unit]
+Description=Requested V6 half-hour progress updates to existing Herdr session
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/healy/Coding/HealysBacktester
+ExecStart=/home/healy/Coding/HealysBacktester/venv/bin/python /home/healy/Coding/HealysBacktester/scripts/v6_session_updates.py
+Environment=HERDR_SOCKET_PATH=/home/healy/.config/herdr/herdr.sock
+MemoryMax=256M
+TimeoutStartSec=45
+Nice=15
+UMask=0077

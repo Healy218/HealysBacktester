@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from nn_meta.decision_contracts import DecisionContractSelector, POLICY_VERSION
+from nn_meta.decision_contracts import DecisionContractSelector, POLICY_VERSION, SHORT_DTE_POLICY, SELECTION_POLICIES
 from nn_meta.option_tick_dataset import NUMERIC_FEATURES, join_decisions, request_id, load_feature_store
 from nn_meta.tradingview_features import FEATURE_NAMES, tradingview_features, validate_feature_inputs, feature_schema
 
@@ -70,9 +70,11 @@ class ExpandedInputs:
         self.document = json.loads(self.path.read_bytes())
         doc = self.document
         contract = DEFERRED_CONTRACT_VERSION if parity_policy == "deferred" else CONTRACT_VERSION
+        if doc.get("selection_policy") == SHORT_DTE_POLICY:
+            contract += "-actual-1-9-v1"
         if (doc.get("schema") != SCHEMA or doc.get("feature_contract_version") != contract
                 or doc.get("feature_names") != list(EXTRA_FEATURES)
-                or doc.get("selection_policy") != POLICY_VERSION
+                or doc.get("selection_policy") not in SELECTION_POLICIES
                 or not isinstance(doc.get("symbols"), dict) or not doc["symbols"]):
             raise ValueError("expanded manifest requires the complete TV13/tick schema and selection policy")
         if (not doc.get("tick_feature_policy", {}).get("allowed_trade_conditions")
@@ -208,7 +210,8 @@ class ExpandedInputs:
         if raw_close.attrs["symbol"] != symbol:
             raise ValueError("raw spot belongs to a different symbol")
         matrix = self.matrix(symbol, bars)
-        selector = DecisionContractSelector(provider, moneyness=self.document.get("moneyness", 0.0))
+        selector = DecisionContractSelector(provider, moneyness=self.document.get("moneyness", 0.0),
+            policy=self.document.get("selection_policy", POLICY_VERSION))
         requested = []
         selected_features = []
         for row in rows.to_dict("records"):
@@ -231,13 +234,7 @@ class ExpandedInputs:
             req["request_id"] = request_id(req)
             requested.append(req)
             selected_features.append(matrix.values.loc[stamp])
-        entry = self.document["symbols"][symbol]["tick_store"]
-        directory = Path(entry["directory"])
-        if not directory.is_absolute():
-            directory = self.path.parent / directory
-        joined = join_decisions(pd.DataFrame(requested), directory,
-            expected_task_sha256=entry["task_sha256"], expected_store_sha256=entry["store_sha256"],
-            allow_unselected=True)
+        joined = self.join_ticks(pd.DataFrame(requested), symbol=symbol)
         if joined.attrs["feature_policy"] != self.document["tick_feature_policy"]:
             raise ValueError("tick store uses a different frozen condition/availability policy")
         extra = {col: [float(row[col]) for row in selected_features] for col in FEATURE_NAMES}
@@ -250,6 +247,16 @@ class ExpandedInputs:
         self.assert_unchanged()
         return result
 
+    def join_ticks(self, requested, *, symbol):
+        """Historical stores by default; receipt adapters override only this join."""
+        entry = self.document["symbols"][symbol]["tick_store"]
+        directory = Path(entry["directory"])
+        if not directory.is_absolute():
+            directory = self.path.parent / directory
+        return join_decisions(requested, directory,
+            expected_task_sha256=entry["task_sha256"], expected_store_sha256=entry["store_sha256"],
+            allow_unselected=True)
+
 
 @lru_cache(maxsize=1)
 def from_environment():
@@ -260,4 +267,6 @@ def from_environment():
                             parity_policy=config.V6_PARITY_POLICY)
     if result.document.get("moneyness", 0.0) != config.EXEC_CONFIG.get("MONEYNESS", 0.0):
         raise ValueError("expanded feature and execution moneyness policies differ")
+    if result.document.get("selection_policy") != config.EXEC_CONFIG.get("DECISION_CHAIN_POLICY", POLICY_VERSION):
+        raise ValueError("expanded feature and execution selection policies differ")
     return result

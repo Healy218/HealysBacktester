@@ -223,17 +223,22 @@ class StoredFeatures:
             raise ValueError('Feature-store dimensions differ')
         self.parts = []
         coverage = np.zeros(len(self.basis), dtype=bool)
+        compact = self.report.get('storage_mode') == 'compact-v1'
         for part in self.report['epochs']:
             destination = self.path/'epochs'/str(part['ordinal'])
             if sha(destination/'complete.json') != part['receipt_sha256']:
                 raise ValueError('Epoch receipt differs')
             verify(destination, expected_identity=identity(dict(parent=self.fingerprint, ordinal=part['ordinal'])))
             positions = np.load(destination/'positions.npy', allow_pickle=False)
-            packed = np.load(destination/'signals.npy', mmap_mode='r', allow_pickle=False)
+            if compact:
+                packed = None
+            else:
+                packed = np.load(destination/'signals.npy', mmap_mode='r', allow_pickle=False)
             if (positions.ndim != 1 or positions.dtype.kind not in 'iu' or not len(positions)
                     or (positions < 0).any() or (positions >= len(self.basis)).any()
-                    or (np.diff(positions) != 1).any() or coverage[positions].any()
-                    or packed.dtype != np.dtype('uint8')
+                    or (np.diff(positions) != 1).any() or coverage[positions].any()):
+                raise ValueError('Invalid packed signal dimensions or epoch positions')
+            if not compact and (packed.dtype != np.dtype('uint8')
                     or packed.shape != (4, len(self.variants), (len(positions)+7)//8)):
                 raise ValueError('Invalid packed signal dimensions or epoch positions')
             coverage[positions] = True
@@ -249,6 +254,8 @@ class StoredFeatures:
             raise ValueError('Feature-store runtime changed')
 
     def signal_batches(self, *, batch_columns=16, working_bytes=128*1024**2):
+        if self.parts and self.parts[0][1] is None:
+            raise ValueError('Compact feature store has no build-time signal matrices')
         if type(batch_columns) is not int or batch_columns < 1 or type(working_bytes) is not int or working_bytes < 1:
             raise ValueError('Positive bounded signal budget required')
         width = min(batch_columns, working_bytes//max(1, len(self.basis)*40))
@@ -338,6 +345,78 @@ def build_proposals(path, store, *, symbol, start, end, reserve_bytes, batch_col
         with transaction(path/'summary') as temp:
             _json(temp/'report.json', report)
             receipt(temp, dict(identity=summary_identity))
+    return report
+
+
+def compact_feature_store(path, *, proposal_path=None):
+    """Drop build-only matrices after the bound proposal store has sealed.
+
+    Proposal generation needs the packed signal matrices; downstream row
+    assembly does not.  The compact receipt keeps the causal epoch bars,
+    features, positions and raw moving averages needed to reconstruct rows,
+    while removing the signal matrix and its normalized-average duplicate.
+    """
+    path = Path(path)
+    store = StoredFeatures(path)
+    if store.report.get('storage_mode') == 'compact-v1':
+        return store.report
+    removed = []
+    epochs = []
+    for part in store.report['epochs']:
+        destination = path/'epochs'/str(part['ordinal'])
+        for name in ('signals.npy', 'averages.parquet'):
+            target = destination/name
+            if target.exists():
+                target.unlink()
+                removed.append(str(target.relative_to(path)))
+        epoch_doc = json.loads((destination/'complete.json').read_text())
+        (destination/'complete.json').unlink()
+        receipt(destination, {key: value for key, value in epoch_doc.items() if key != 'files'})
+        epochs.append(dict(part, receipt_sha256=sha(destination/'complete.json')))
+    report = dict(store.report, epochs=epochs, storage_mode='compact-v1',
+                  removed_build_files=removed)
+    summary = path/'summary'
+    summary_doc = json.loads((summary/'complete.json').read_text())
+    _json(summary/'report.json', report)
+    metadata = {key: value for key, value in summary_doc.items()
+                if key not in ('files', 'identity')}
+    metadata['identity'] = identity(dict(parent=metadata['parent_identity'], report=report,
+                                         basis_receipt_sha256=metadata['basis_receipt_sha256']))
+    (summary/'complete.json').unlink()
+    receipt(summary, metadata)
+    if proposal_path is not None:
+        proposal_path = Path(proposal_path)
+        declaration_path = proposal_path/'declaration'
+        declaration_doc = json.loads((declaration_path/'complete.json').read_text())
+        declaration = json.loads((declaration_path/'declaration.json').read_text())
+        declaration['feature_summary_sha256'] = sha(summary/'complete.json')
+        _json(declaration_path/'declaration.json', declaration)
+        declaration_identity = identity(declaration)
+        (declaration_path/'complete.json').unlink()
+        receipt(declaration_path, {key: value for key, value in declaration_doc.items()
+                                  if key not in ('files', 'identity')} | {'identity': declaration_identity})
+        proposal_summary = proposal_path/'summary'
+        proposal_summary_doc = json.loads((proposal_summary/'complete.json').read_text())
+        proposal_report = json.loads((proposal_summary/'report.json').read_text())
+        variants_by_id = {variant['variant_id']: variant for variant in declaration['variants']}
+        for batch in proposal_report['batches']:
+            batch_path = proposal_path/'batches'/str(batch['batch'])
+            batch_doc = json.loads((batch_path/'complete.json').read_text())
+            batch_doc['identity'] = identity(dict(parent=declaration_identity,
+                                                  variants=[variants_by_id[variant_id]
+                                                            for variant_id in batch['variants']]))
+            (batch_path/'complete.json').unlink()
+            receipt(batch_path, {key: value for key, value in batch_doc.items()
+                                if key not in ('files', 'identity')}
+                    | {'identity': batch_doc['identity']})
+            batch['receipt_sha256'] = sha(batch_path/'complete.json')
+        _json(proposal_summary/'report.json', proposal_report)
+        proposal_summary_doc['identity'] = identity(dict(parent=declaration_identity,
+                                                         report=proposal_report))
+        (proposal_summary/'complete.json').unlink()
+        receipt(proposal_summary, {key: value for key, value in proposal_summary_doc.items()
+                                  if key not in ('files', 'identity')}
+                | {'identity': proposal_summary_doc['identity']})
     return report
 
 

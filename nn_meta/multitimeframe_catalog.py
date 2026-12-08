@@ -12,7 +12,9 @@ import json
 
 import numpy as np
 
-TIMEFRAMES = (1, 5, 15, 30)
+# V7 signal-build scope.  Execution remains one-minute, but one-minute is not
+# a separate signal timeframe in the campaign.
+TIMEFRAMES = (5, 15, 30)
 SCHEMA = "multitimeframe-catalog-draft-v1"
 PARAMETERS = {
     "rsi": ("rsi_window", "entry_threshold", "exit_threshold"),
@@ -86,7 +88,7 @@ def build_catalog(symbols, legacy_grids, source_grids, *, timeframes=TIMEFRAMES)
         raise ValueError("Duplicate symbols")
     if (not timeframes or len(set(timeframes)) != len(timeframes)
             or any(type(tf) is not int or tf not in TIMEFRAMES for tf in timeframes)):
-        raise ValueError("Timeframes must be unique members of 1/5/15/30")
+        raise ValueError("Timeframes must be unique members of 5/15/30")
     variants = list(parameter_variants(legacy_grids, source_grids))
     records = []
     for timeframe in sorted(timeframes):

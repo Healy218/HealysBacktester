@@ -33,6 +33,11 @@ def campaign_processes(campaign, proc=Path('/proc')):
                'nn_meta.v4_finalize': 'final training',
                'nn_meta.walkforward_meta': 'walk-forward training',
                'scripts.continue_v6_training': 'training supervisor',
+               'scripts.v6_training_pipeline': 'training/validation pipeline',
+               'scripts.v6_short_dte_campaign': 'short-DTE campaign',
+               'scripts.train_v6_short_dte': 'short-DTE training',
+               'scripts.validate_v6_execution': 'execution validation',
+               'scripts.v6_readiness': 'promotion readiness inventory',
                'nn_meta.training_jobs': 'seed training',
                'nn_meta.training_experiments': 'objective comparisons',
                'scripts.research_local': 'stage launcher'}
@@ -42,6 +47,13 @@ def campaign_processes(campaign, proc=Path('/proc')):
         try:
             args = entry.joinpath('cmdline').read_bytes().decode().split('\0')
             environment = entry.joinpath('environ').read_bytes().split(b'\0')
+            if (any(Path(arg).name == 'resume_v6_short_dte.py' for arg in args)
+                    and '--campaign' in args and args[args.index('--campaign') + 1] == campaign):
+                stat = entry.joinpath('stat').read_text().rsplit(')', 1)[1].split()
+                if stat[0] != 'Z':
+                    found.append({'pid': int(entry.name), 'start_ticks': stat[19],
+                                  'stage': 'short-DTE parallel supervisor'})
+                continue
             bound = (f'NN_META_CAMPAIGN={campaign}'.encode() in environment
                      and b'NN_META_POOL=v6' in environment)
             if '-m' not in args:
@@ -50,7 +62,7 @@ def campaign_processes(campaign, proc=Path('/proc')):
             if module == 'scripts.research_local':
                 bound = bound or ('--campaign' in args and args[args.index('--campaign') + 1] == campaign
                                   and '--pool' in args and args[args.index('--pool') + 1] == 'v6')
-            if module == 'scripts.continue_v6_training':
+            if module in ('scripts.continue_v6_training', 'scripts.v6_training_pipeline', 'scripts.v6_short_dte_campaign'):
                 # The supervisor sets its children's environment after startup.
                 # /proc/environ need not reflect those later os.environ writes.
                 bound = bound or ('--campaign' in args and args[args.index('--campaign') + 1] == campaign)
@@ -75,6 +87,8 @@ def campaign_processes(campaign, proc=Path('/proc')):
 def snapshot(root, campaign, processes):
     prep = root / 'nn_meta/expanded_inputs' / campaign
     base = root / 'nn_meta/campaigns' / campaign / 'v6'
+    if (base / 'short_dte_scope.json').exists():
+        return short_dte_snapshot(root, campaign, processes)
     if (base / 'continuation_scope.json').exists():
         return continuation_snapshot(root, campaign, processes)
     scope = read_json(prep / 'inventory-r4/scope.json', {})
@@ -133,6 +147,31 @@ def snapshot(root, campaign, processes):
             'latest_log_mtime': latest, 'free_gib': round(shutil.disk_usage(root).free / 1024**3, 1)}
 
 
+def short_dte_snapshot(root, campaign, processes):
+    base = root / 'nn_meta/campaigns' / campaign / 'v6'
+    scope = read_json(base / 'short_dte_scope.json')
+    status = read_json(base / 'runs/status.json', {})
+    if scope['campaign'] != campaign or status.get('campaign', campaign) != campaign:
+        raise ValueError('Short-DTE watcher campaign mismatch')
+    symbols = scope['symbols']
+    final = list((base / 'model_final/members').glob('*/complete.json'))
+    counts = {'build_symbols': sum((base / 'inputs' / s / 'complete.json').exists() for s in symbols),
+              'final_seed_jobs': len(final),
+              'completed_folds': sum((base / 'reports/training' / f'fold-{i}/complete.json').exists() for i in range(1, 4))}
+    resources = dict(scope['resources'])
+    execution = read_json(base / 'execution/parallel-4/plan.json')
+    if execution is not None:
+        from hashlib import sha256
+        if execution['scope_sha256'] != sha256((base / 'short_dte_scope.json').read_bytes()).hexdigest():
+            raise ValueError('Short-DTE execution plan scope mismatch')
+        resources.update(execution['resources'])
+    return {'time_utc': dt.datetime.now(dt.timezone.utc).isoformat(), 'campaign': campaign,
+            'total_symbols': len(symbols), 'counts': counts, 'processes': processes,
+            'short_dte': status, 'pilot': scope['pilot'], 'resources': resources,
+            'evidence_present': {'final_model_manifest': (base / 'model_final/experiment.json').exists()},
+            'complete_receipt_present': (base / 'runs/train.complete.json').exists()}
+
+
 def continuation_snapshot(root, campaign, processes):
     """Observe this continuation only; never traverse the parent's raw captures."""
     base = root / 'nn_meta/campaigns' / campaign / 'v6'
@@ -143,6 +182,9 @@ def continuation_snapshot(root, campaign, processes):
     latest = read_json(run / 'latest.json', {})
     if latest.get('campaign', campaign) != campaign:
         raise ValueError('Continuation status campaign mismatch')
+    pipeline = read_json(base / 'runs/pipeline/status.json')
+    if pipeline is not None and pipeline.get('campaign') != campaign:
+        raise ValueError('Pipeline status campaign mismatch')
     receipts = {stage: read_json(run / f'{stage}.json')
                 for stage in ('assemble', 'experiments', 'evaluate', 'finalize')}
     seeds = list((base / 'runs/seed-jobs').glob('*/*/complete.json'))
@@ -158,10 +200,11 @@ def continuation_snapshot(root, campaign, processes):
                     final_model_manifest=(base / 'model_final/manifest.json').exists())
     logs = list(run.glob('*.log')) + list((base / 'runs/seed-jobs').glob('*/*/worker.log'))
     logs += list((base / 'model_final.staging').glob('*/worker.log'))
+    logs += list((base / 'runs/pipeline').glob('*.log'))
     latest_log = max((p.stat().st_mtime for p in logs), default=0)
     return dict(time_utc=dt.datetime.now(dt.timezone.utc).isoformat(), campaign=campaign,
                 parent=scope['parent'], total_symbols=len(scope['symbols']), counts=counts,
-                evidence_present=evidence, processes=processes, continuation=latest,
+                evidence_present=evidence, processes=processes, continuation=latest, pipeline=pipeline,
                 stage_receipts={k: {field: v[field] for field in ('returncode', 'seconds', 'reused_from') if field in v}
                                 for k, v in receipts.items() if v is not None},
                 final_seed_total=len(scope['training']['final_seeds']),
@@ -183,6 +226,18 @@ def render_continuation(s):
         status = f'{stage}: running ({", ".join(sorted({p["stage"] for p in processes}))})'
     else:
         status = f'{stage}: no campaign process visible; last receipt says {state}; verify the host service'
+    pipeline = s.get('pipeline')
+    if pipeline:
+        phase, pipeline_state = pipeline.get('stage'), pipeline.get('status')
+        if pipeline_state == 'failed':
+            status = f"Pipeline failed at {phase}: {pipeline.get('error', 'inspect pipeline logs')}"
+        elif pipeline_state == 'complete':
+            status = ('Training, execution validation and readiness inventory completed; '
+                      'research-only, not deployed' if state == 'complete' and verified
+                      else 'Pipeline completion disagrees with training receipts; verification needed')
+        elif pipeline_state == 'running' and phase != 'training':
+            status = (f'Training completed; {phase} running' if processes else
+                      f'{phase}: no campaign process visible; verify the host service')
     c = s['counts']
     lines = [f"HealyLabs v6 — {s['campaign']}", f"Observed: {s['time_utc']}", f'Active: {status}',
              f"Selection seed jobs completed: {c['selection_seed_jobs']} (evaluation and final family selection)",
@@ -192,6 +247,9 @@ def render_continuation(s):
              'Stage receipts: ' + ', '.join(f"{k} exit {v.get('returncode', '?')}" for k, v in s['stage_receipts'].items()),
              'Artifact presence is progress evidence; it does not establish deployment eligibility.',
              'Full training summary: dashboard Training tab.']
+    if pipeline:
+        lines.append('Pipeline stages: ' + ', '.join(f'{k} {v}' for k, v in pipeline.get('stages', {}).items()))
+        lines.append('Scanner promotion remains separate from research pipeline completion.')
     return '\n'.join(lines)
 
 
@@ -257,6 +315,18 @@ def pace_line(s, history):
 
 
 def render(s, previous, history=None):
+    if 'short_dte' in s:
+        status, counts = s['short_dte'], s['counts']
+        state = status.get('status', 'prepared')
+        if state == 'complete' and not s['pilot'] and not s['complete_receipt_present']:
+            state = 'completion receipt missing'
+        if state == 'running' and not s['processes']:
+            state = 'paused/stopped; awaiting nightly resume'
+        return '\n'.join([f"V6 actual 1–9 DTE — {s['campaign']}",
+            f"Status: {state}; stage: {status.get('stage', 'not started')}",
+            f"Symbols {counts['build_symbols']}/{s['total_symbols']}; folds {counts['completed_folds']}/3; final seeds {counts['final_seed_jobs']}/40",
+            f"Schedule UTC: {s['resources']['schedule_utc']}; memory cap {s['resources']['memory_max_gib']} GiB",
+            'Pilot only; no training' if s['pilot'] else 'Separate research campaign; paper deployment unchanged'])
     if 'continuation' in s:
         return render_continuation(s)
     c, n = s['counts'], s['total_symbols']
@@ -352,10 +422,14 @@ def send_telegram(message):
 
 
 def main():
+    global ROOT
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--campaign', required=True)
     ap.add_argument('--telegram', action='store_true')
+    ap.add_argument('--root', type=Path, help='research workspace for an isolated source watcher')
     args = ap.parse_args()
+    if args.root is not None:
+        ROOT = args.root.absolute()
     import re
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', args.campaign):
         ap.error('invalid campaign name')

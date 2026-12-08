@@ -25,6 +25,18 @@ _BIG_RUN = POOL in {"v31", "v5", "v6"}
 
 # ── Paths ────────────────────────────────────────────────────────────────────
 ROOT = Path(__file__).resolve().parent
+# An isolated short-DTE source snapshot may read the existing research data
+# and write its own named campaign there. Live/default paths are unchanged.
+SHORT_DTE = os.environ.get("NN_META_SHORT_DTE", "0")
+if SHORT_DTE not in ("0", "1"):
+    raise ValueError("NN_META_SHORT_DTE must be 0 or 1")
+SHORT_DTE = SHORT_DTE == "1"
+if os.environ.get("NN_META_RESEARCH_ROOT"):
+    if not SHORT_DTE:
+        raise ValueError("research root override requires the short-DTE experiment")
+    ROOT = Path(os.environ["NN_META_RESEARCH_ROOT"])
+    if not ROOT.is_absolute() or ROOT.is_symlink() or ROOT.name != "nn_meta":
+        raise ValueError("research root must be an absolute nn_meta directory")
 # v5 gets its OWN cache: sharing data_cache_v3 would overwrite v31's frozen
 # inputs (120-name contracts/universe/flatfiles) with 453-name rebuilds.
 DATA_CACHE = ROOT / ("data_cache_v5" if POOL in ("v5", "v6")   # v6 shares v5's archive
@@ -47,6 +59,8 @@ V6_INPUTS_SHA256 = os.environ.get("NN_META_V6_INPUTS_SHA256", "")
 if V6_EXPANDED and (POOL != "v6" or not CAMPAIGN or not V6_INPUTS
                     or not re.fullmatch(r"[0-9a-f]{64}", V6_INPUTS_SHA256)):
     raise ValueError("expanded v6 requires a named v6 campaign and sealed feature input path/SHA256")
+if SHORT_DTE and (not V6_EXPANDED or not CAMPAIGN or POOL != "v6"):
+    raise ValueError("short-DTE requires a separate named expanded V6 campaign")
 # Repaired raw inputs are opt-in and can only feed isolated research outputs.
 DATA_CANDIDATE = os.environ.get("NN_META_DATA_CANDIDATE", "")
 if DATA_CANDIDATE:
@@ -192,6 +206,9 @@ INTERVAL = "15m"
 # expiration from the cached universe (near-expiry bars are the most liquid);
 # short DTEs roll while the proposal stays on, exactly like the overlay.
 DTE_GRID = [1, 5, 10, 30, 45]
+DTE_FEATURE_DENOMINATOR = 45 if SHORT_DTE else max(DTE_GRID)
+if SHORT_DTE:
+    DTE_GRID = [1, 5]
 # Weekly-expiry variants (nn_meta/weekly_expiry.py, 2026-09-05): appended to
 # the grid for Mon/Wed/Fri-listed names in pools that enable them. Targets
 # the 1st/2nd/3rd expiry of the week; the dte column keeps them distinct.
@@ -268,6 +285,8 @@ EXEC_CONFIG = {
 }
 if V6_EXPANDED:
     from nn_meta.decision_contracts import POLICY_VERSION as _DECISION_POLICY
+    if SHORT_DTE:
+        from nn_meta.decision_contracts import SHORT_DTE_POLICY as _DECISION_POLICY
     EXEC_CONFIG["DECISION_CHAIN_POLICY"] = _DECISION_POLICY
 
 # ── Baseline freeze (Phase B) ────────────────────────────────────────────────

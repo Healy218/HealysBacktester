@@ -7,7 +7,8 @@ import pytest
 from nn_meta.multitimeframe_catalog import registered_catalog
 from nn_meta.v7.causal_features import CausalFeatures
 from nn_meta.v7.causal_prices import split_action
-from nn_meta.v7.proposal_store import StoredFeatures, StoredProposals, build_features, build_proposals
+from nn_meta.v7.proposal_store import (StoredFeatures, StoredProposals, build_features,
+                                        build_proposals, compact_feature_store)
 from nn_meta.v7.storage import sha
 
 
@@ -24,9 +25,9 @@ def chart_fixture():
     action = split_action(old_shares=1, new_shares=2, event_id='split',
         effective_at=pd.Timestamp(days[1]+'T13:30Z'), available_at=pd.Timestamp('2022-03-01T00:00Z'),
         source_identity='fixture')
-    chart = CausalFeatures(raw, [action], calendar, security_id='fixture', minutes=1,
+    chart = CausalFeatures(raw, [action], calendar, security_id='fixture', minutes=5,
                            start=days[0], end=days[-1])
-    catalog = [v for v in registered_catalog(['TEST'])['records'] if v['signal_minutes']==1]
+    catalog = [v for v in registered_catalog(['TEST'])['records'] if v['signal_minutes']==5]
     variants = [next(v for v in catalog if v['strategy']==s) for s in sorted({v['strategy'] for v in catalog})]
     return chart, variants
 
@@ -46,8 +47,8 @@ def test_epoch_cache_matches_all_families_and_causal_prices(tmp_path):
     chart, variants, _, report, store = build(tmp_path)
     batches = list(store.signal_batches(batch_columns=3))
     actual = [pd.concat([values[i] for _, values in batches], axis=1) for i in range(4)]
-    assert report['variants'] == 20 and report['observations'] == 164
-    assert report['packed_signal_bytes'] == 4*20*(11+11)
+    assert report['variants'] == 20 and report['observations'] == 34
+    assert report['packed_signal_bytes'] == 480
     assert not report['full_timeframe_catalog'] and not report['research_ready']
     for number, epoch in enumerate(chart.epochs()):
         saved = pd.read_parquet(tmp_path/f'features/epochs/{number}/features.parquet')
@@ -128,6 +129,24 @@ def test_tampered_packed_signals_and_insufficient_memory_are_rejected(tmp_path):
         StoredFeatures(tmp_path/'features')
 
 
+def test_compact_feature_store_removes_build_only_files_and_keeps_rows_readable(tmp_path):
+    _, _, _, _, features = build(tmp_path)
+    path = tmp_path/'proposals'
+    build_proposals(path, features, symbol='TEST', start='2022-03-15', end='2022-03-16',
+                    reserve_bytes=0, batch_columns=4)
+    compact_feature_store(tmp_path/'features', proposal_path=path)
+    for epoch in (tmp_path/'features'/'epochs').iterdir():
+        assert not (epoch/'signals.npy').exists()
+        assert not (epoch/'averages.parquet').exists()
+        assert (epoch/'raw_averages.parquet').exists()
+    compact = StoredFeatures(tmp_path/'features')
+    assert compact.report['storage_mode'] == 'compact-v1'
+    rows = list(StoredProposals(path, features=compact).rows(batch_size=7))
+    assert rows
+    with pytest.raises(ValueError, match='build-time signal matrices'):
+        list(compact.signal_batches(batch_columns=2))
+
+
 def test_disk_reserve_is_enforced_before_epoch_work(tmp_path):
     chart, variants = chart_fixture()
     source = tmp_path/'input'
@@ -175,4 +194,4 @@ def test_interrupted_epoch_keeps_completed_checkpoint_and_resumes(tmp_path, monk
     assert len(list((path/'epochs').glob('1.partial-*')))==1
     build_features(path, chart, variants, inputs=inputs, reserve_bytes=0)
     assert len(calls)==3 and sha(receipt)==digest
-    assert StoredFeatures(path).report['observations']==164
+    assert StoredFeatures(path).report['observations']==34

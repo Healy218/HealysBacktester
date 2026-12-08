@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly V7 full catalog progress report
+
+[Timer]
+OnCalendar=*-*-* *:00:00
+Persistent=true
+AccuracySec=1s
+Unit=healys-v7-catalog-progress.service
+
+[Install]
+WantedBy=timers.target

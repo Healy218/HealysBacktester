@@ -34,7 +34,7 @@ def test_full_stored_row_join_matches_causal_epochs_including_split_warmup_and_r
     # Separately probe its features at the first post-split observation, where
     # recomputing an average from only the saved epoch would lose its warmup.
     ma=next(v for v in variants if v['strategy']=='ma')
-    decision=epochs[1].observed[0]+pd.Timedelta(minutes=1)
+    decision=epochs[1].observed[0]+pd.Timedelta(minutes=5)
     key=dict(symbol='TEST',variant_id=ma['variant_id'],decision_ns=decision.value,right='C')
     probe=dict(**key,proposal_id=identity(dict(schema='v7-proposal-v1',**key)),
         security_id='fixture',decision_at=decision.isoformat(),strategy='ma',bars_since_previous_signal=0)
@@ -47,18 +47,20 @@ def test_full_stored_row_join_matches_causal_epochs_including_split_warmup_and_r
         key=proposal['variant_id'],ordinal
         if key in checked:continue
         checked.add(key)
-        bar=stamp-pd.Timedelta(minutes=1)
+        bar=stamp-pd.Timedelta(minutes=5)
         right=proposal['right']
         ticks=dict(**dict.fromkeys(NUMERIC_FEATURES,.3),option_tick_status='covered',symbol='TEST',
             contract=f'TEST220318{right}00100000',window_start_ns=bar.value,
             window_end_ns=stamp.value,decision_close_ns=stamp.value,request_id='fixture')
         actual=join.row(proposal,ticks=ticks,target_dte=2)
-        raw=chart.history.raw.loc[bar]
+        # Stored joins select the latest completed raw minute at decision,
+        # which is distinct from the 5-minute signal bar.
+        raw=chart.history.raw.loc[stamp-pd.Timedelta(minutes=1)]
         expected=direct[ordinal].row(variant=by_variant[proposal['variant_id']],bar_at=bar,right=right,
             target_dte=2,bars_since_previous_signal=proposal['bars_since_previous_signal'],ticks=ticks,
             raw_spot=float(raw.Close),raw_spot_available_ns=stamp.value)
         pd.testing.assert_series_equal(actual,expected,check_exact=True)
-        assert len(actual)==len(schema())==222
+        assert len(actual)==len(schema())==221
         assert actual.attrs['raw_spot']==float(raw.Close)
         assert actual.attrs['action_ids']==([] if ordinal==0 else ['split'])
         assert actual.sec_tech==float(ordinal==0) and actual.sec_fin==float(ordinal==1)
@@ -68,7 +70,7 @@ def test_full_stored_row_join_matches_causal_epochs_including_split_warmup_and_r
             post_action_ma=True
             assert np.isfinite(actual.ma_gap)
             assert bar<epochs[1].observed[by_variant[proposal['variant_id']]['params']['slow_window']]
-    assert len(checked)>10 and post_action_ma and warmup
+    assert len(checked)>7 and post_action_ma and warmup
     join.verify_bindings()
     context.write_text('changed context')
     with pytest.raises(ValueError,match='context inputs changed'):join.verify_bindings()

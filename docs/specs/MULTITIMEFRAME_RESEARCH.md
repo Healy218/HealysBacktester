@@ -15,7 +15,7 @@ contracts. Existing V6 paper operation remains separate.
 | Historical research window | **2022-03-15 through 2026-09-14**, inclusive |
 | End-date meaning | Latest completed regular market session when the plan was prepared |
 | Earlier history | Separate verified history may support PIT membership; March 8–14 are excluded, no pre-start labels, and feature state restarts March 15 after the deleted interval |
-| Signal timeframes | All registered strategy variants across 1/5/15/30 minutes |
+| Signal timeframes | All registered strategy variants across 5/15/30 minutes |
 | Option execution | One-minute cadence, frozen observed MASSIVE bid/ask quotes |
 | Features | Full existing suite, all thirteen TradingView scopes, option quote/trade features |
 | Training/evaluation boundaries | Redesign and freeze chronological purged folds before model selection; V6 dates are not inherited |
@@ -69,7 +69,7 @@ strategy/timeframe/parameter identities, preserves all variants and refuses
 unknown legacy grid shapes. This is inventory code, not the new signal engine.
 
 The current 12 legacy and eight source strategy wrappers declare 2,817
-parameter combinations per timeframe, 11,268 per ticker, and **5,059,332**
+parameter combinations per timeframe, 8,451 per ticker, and **3,794,499**
 ticker/timeframe/parameter combinations for 449 tickers. This excludes
 direction, DTE targets, actual contracts, events and model trials. MA supplies
 2,485 of the 2,817 combinations. Seven TradingView strategy grids remain
@@ -79,7 +79,10 @@ other five of thirteen TradingView publications remain feature-only.
 
 Generated draft and data inventory:
 `nn_meta/validation/multitimeframe-preparation-20260915/` (earlier inventory).
-Current V7 plan: `nn_meta/research_plans/v7-20220315-20260914/plan.json`.
+Current V7 plan: `nn_meta/research_plans/v7-20220315-20260914-no-otc/plan.json`.
+The active signal scope is 5/15/30 minutes; one-minute remains the observed
+option-execution cadence only. The 2026-09-20 scope amendment removed the
+one-minute signal family to control build time and storage.
 The draft's `ready_for_build` is always false; it is not a launch approval
 or a replacement for the eventual executable readiness gate.
 
@@ -209,8 +212,8 @@ contract catalog contains 22,130,242 contracts. Option trade aggregates are
 not observed execution quotes.
 
 All 20 strategy adapters, 13 TradingView scopes and 10 option-tick fields are
-implemented in the 222-column model-row schema. The old-window integrated
-pilot enumerated all 11,268 variants and assembled 72 sampled rows; bounded
+implemented in the 221-column model-row schema. The old-window integrated
+pilot enumerated the prior 11,268 variants and assembled 72 sampled rows; bounded
 factorization and fold-indexed LightGBM Sequence passed equivalence checks.
 These results must be revalidated on the new window and completed inputs.
 

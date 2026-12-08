@@ -71,7 +71,7 @@ def test_shared_ma_matches_vectorbt_and_batch_size_without_recomputing():
     from signals.ma_crossover import generate_ma_signals
     close = pd.Series([1., 2., 2., 1., 1., 3., 3., 2., 5., 1.] * 10,
                       index=pd.date_range('2022-03-07', periods=100, freq='min'))
-    variants = [{'strategy': 'ma', 'signal_minutes': 1, 'variant_id': str(i),
+    variants = [{'strategy': 'ma', 'signal_minutes': 5, 'variant_id': str(i),
                  'params': {'fast_window': f, 'slow_window': s}}
                 for i, (f, s) in enumerate([(2, 4), (2, 6), (4, 6)])]
     shared = SharedIndicators(close)

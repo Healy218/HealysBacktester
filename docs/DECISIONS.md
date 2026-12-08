@@ -51,6 +51,42 @@ Restore timer states and V7/migration with versioned resource policy; current V7
 producer limits remain two discovery, four capture and one serial replay worker.
 No model promotion is implied. [Plan and verification](reviews/2026-09-30-v6-dedicated-compute.md).
 
+### 2026-09-22 — Build the incubator before V7 readiness, activate after the gate
+
+The incubator may be designed, implemented and tested against sealed V5/V6
+artifacts while V7 compiles. Its initial implementation is read-only and
+non-executing: it packages and verifies immutable `.tar.gz` bundles and emits
+dry-run receipts. Production after-close replay, V7/FA artifact admission and
+readiness claims remain gated behind the complete V7 sequence and an explicit
+paper-data boundary. This preserves V7 resource/process isolation while making
+the harness ready for V7 when its artifacts are complete.
+
+### 2026-09-22 — Retire legacy server experts and design an AI artifact incubator
+
+The production server keeps V5 as the sole active expert. V6 remains a
+home-hosted experimental paper runtime; v3, v31 and v4 are retired. After the
+Drive archive was verified, the retired model directories, obsolete EOD close
+panel, and stale retired-v3 monitor were removed from the server. Shared live
+feeds remain because V5 uses them. This reduces alert noise, disk use and
+failure surfaces without changing the V5/V6 paper policies.
+
+The Stonks dashboard remains read-only. Its home publisher must use the actual
+V6 checkout and publish both forward evidence and the separately calculated
+$10,000 broker-style projection. The broker export contract is top-level
+`schema: v6-broker-ledger-v1` with timezone-qualified timestamps; the cleaned
+projection is not a broker account and never issues orders. The dashboard's
+frontend schema was validated against the live Firestore payload after the
+repair.
+
+The user also approved a future AI artifact incubator concept covering V5, V6,
+V7 and future V8-era option artifacts. It will discover verified `.tar.gz`
+artifacts after market close, replay that day's paper forward data in isolated
+read-only sandboxes, and emit a unified comparable performance log plus
+per-artifact receipts. It is phase-gated behind V7 readiness, requires an
+artifact/compatibility manifest and resource budget, and must fail closed on
+missing or incompatible evidence. It is an evaluation harness, not a live
+expert or permission to replay against broker/alert state.
+
 ### 2026-09-18 — Close 6-1 with explicit noncash boundary exclusions
 
 The 234 remaining noncash provider records are resolved one-for-one as
@@ -1453,6 +1489,28 @@ sealed; this event explicitly uses matching-provider reconstruction and declares
 `primary_amount_verified=false`. The unavailable primary September notice is a
 documented source limitation, not hidden corroboration. This exception does not
 change the scope or the pre-tax beneficial-share cash model.
+
+### 2026-09-20 — V7 signal campaign uses 5/15/30-minute bars
+
+The user approved dropping the one-minute signal timeframe from the V7 build to
+reduce runtime and storage. The active catalog now contains all 20 strategy
+families at 5, 15 and 30 minutes: 8,451 variants per symbol (2,817 per
+timeframe), with a 221-column row schema. One-minute observed option execution
+is unchanged. Existing one-minute artifacts remain historical evidence and are
+not relabeled; current 5/15/30 stores must be rebuilt under the amended plan
+fingerprint before readiness decisions.
+
+### 2026-09-23 — V6 daily incubator follows the live GBT contract
+
+Prioritize a daily-updating V6 incubator over extending the V5 path because V5
+will be phased out when V7 arrives. Use the live V6 GBT release as the contract
+authority: 40 members and 164 causal features, including its model-native NaN
+policy. Do not use the archived Keras bundle for daily V6 predictions because
+its `prem_spot` contract does not match the current causal candidate pass.
+Publish current features and predictions read-only each day; score only after
+exact candidate-level realized returns are joined. This is an incubator signal
+and validation path, not permission to alter live V6 policy or claim V7
+readiness.
 
 ### 2026-09-23 — Incubator daily registry and EV decision semantics
 

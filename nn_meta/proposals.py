@@ -171,7 +171,9 @@ def _select_col(frames: tuple, params: dict):
                    f"(columns: {list(ent.columns)[:4]}…)")
 
 
-def single_signals(strategy: str, bars: pd.DataFrame, params: dict):
+def single_signals(strategy: str, bars: pd.DataFrame, params: dict, *, precomputed=None):
+    if precomputed is not None:
+        return _select_col(precomputed, params)
     if strategy.startswith("tv_") and strategy != "tv_rating":
         from nn_meta import tradingview_proposals
         if strategy in tradingview_proposals.STRATEGIES:

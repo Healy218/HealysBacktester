@@ -8,7 +8,7 @@ build; it is not full-history training readiness or a completed production run.
 ## Executable path
 
 `./venv/bin/python scripts/build_v7_dataset.py --manifest WORKER.json --output
-nn_meta/validation/CAMPAIGN --workers 4` runs all four timeframes for each supplied
+nn_meta/validation/CAMPAIGN --workers 4` runs the 5/15/30 signal timeframes for each supplied
 security. The CLI uses the registered full parameter catalog and checks that its
 proposal parent binds the current OPTION_RISK active manifest. It does not fetch
 providers, alter V6, or train models. Worker/thread/disk controls remain four
@@ -16,7 +16,7 @@ outer processes, one inner thread and a 100 GiB disk reserve.
 
 A `v7-dataset-worker-v1` JSON manifest supplies these paths:
 
-- `proposal_root`: one security's 1/5/15/30 directories.
+- `proposal_root`: one security's 5/15/30 directories.
 - `demand`: its completed proposal-based entry demand.
 - `daily`: a sealed directory containing `daily.parquet` from the causal daily
   context contract and `inputs.json`; every source session is explicit.
@@ -37,7 +37,7 @@ A `v7-dataset-worker-v1` JSON manifest supplies these paths:
 
 Each proposal yields five deterministic target identities, including selections
 without a contract. Missing tick capture retains an outcome record without a
-fabricated feature vector. Available features retain all 222 columns and their
+fabricated feature vector. Available features retain all 221 columns and their
 daily/sector/action/tick lineage. Missing execution or censored paths retain
 null targets. Filled paths use the existing 12.5% arithmetic midpoint option
 stop, strategy exits, rolls and ITM expiry behavior. The initial replay contract

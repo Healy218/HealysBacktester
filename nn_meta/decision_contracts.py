@@ -18,6 +18,8 @@ from options.data.provider import parse_occ_symbol
 from options.selection.contract_selector import validate_spot_basis
 
 POLICY_VERSION = "previous-date-raw-moneyness-v1"
+SHORT_DTE_POLICY = "previous-date-raw-moneyness-actual-1-9-v1"
+SELECTION_POLICIES = (POLICY_VERSION, SHORT_DTE_POLICY)
 BAR_NS = 15 * 60 * 1_000_000_000
 
 
@@ -31,14 +33,18 @@ def utc_stamp(value):
 class DecisionContractSelector:
     """Cache prior-date chains, then apply the current raw-spot band each call."""
 
-    def __init__(self, provider, *, moneyness=0.0):
+    def __init__(self, provider, *, moneyness=0.0, policy=POLICY_VERSION):
         if getattr(provider, "point_in_time_chain", False) is not True:
             raise ValueError("decision selection requires a declared point-in-time chain provider")
         if isinstance(moneyness, bool) or not math.isfinite(float(moneyness)) or moneyness <= -1:
             raise ValueError("invalid target moneyness")
         self.provider = provider
+        if policy not in SELECTION_POLICIES:
+            raise ValueError("unknown decision-time option selection policy")
+        self.policy = policy
         self.moneyness = float(moneyness)
         self._chains = {}
+        self.last_selection = None
 
     def select(self, symbol, *, as_of: date, right, raw_spot, target_dte):
         validate_spot_basis(raw_spot, "raw", require_raw=True)
@@ -46,11 +52,15 @@ class DecisionContractSelector:
             raise ValueError("selection needs a date and explicit C/P right")
         if isinstance(target_dte, bool) or not isinstance(target_dte, int) or target_dte < 0:
             raise ValueError("target DTE must be a nonnegative integer")
+        if self.policy == SHORT_DTE_POLICY and not 1 <= target_dte <= 9:
+            raise ValueError("short-DTE targets must be between 1 and 9")
         symbol = symbol.upper()
         key = symbol, as_of, right, target_dte
         if key not in self._chains:
             earliest = as_of + timedelta(days=max(1, target_dte - 10))
             latest = as_of + timedelta(days=target_dte + 20)
+            if self.policy == SHORT_DTE_POLICY:
+                earliest, latest = as_of + timedelta(days=1), as_of + timedelta(days=9)
             contracts = self.provider.get_chain(
                 symbol, right=right, expiration_gte=earliest,
                 expiration_lte=latest, as_of=as_of - timedelta(days=1))
@@ -75,14 +85,27 @@ class DecisionContractSelector:
         # never pin the strike band for later, potentially large price moves.
         eligible = [c for c in self._chains[key]
                     if raw_spot * .85 <= c.strike <= raw_spot * 1.15]
+        # Recheck resolved OCC expiry independently of provider query bounds.
+        if self.policy == SHORT_DTE_POLICY:
+            eligible = [c for c in eligible
+                        if 1 <= (parse_occ_symbol(c.symbol)[1] - as_of).days <= 9]
+        self.last_selection = {"decision_date": as_of.isoformat(), "target_dte": target_dte,
+            "listed_contracts": len(self._chains[key]), "eligible_contracts": len(eligible),
+            "available_actual_dtes": sorted({(c.expiration - as_of).days for c in eligible}),
+            "eligible_by_actual_dte": {str(d): sum((c.expiration - as_of).days == d for c in eligible)
+                                       for d in sorted({(c.expiration - as_of).days for c in eligible})},
+            "selection_policy": self.policy, "contract": None, "actual_dte": None}
         if not eligible:
             return None
         expiry = min({c.expiration for c in eligible},
                      key=lambda value: (abs((value - as_of).days - target_dte), value))
         target = raw_spot * (1.0 + self.moneyness)
-        return min((c for c in eligible if c.expiration == expiry),
+        selected = min((c for c in eligible if c.expiration == expiry),
                    key=lambda c: (abs(c.strike - target), c.strike,
                                   c.symbol.upper().removeprefix("O:")))
+        self.last_selection.update(contract=selected.symbol.upper().removeprefix("O:"),
+                                   actual_dte=(expiry - as_of).days)
+        return selected
 
     def request(self, symbol, *, signal_bar_open, right, raw_spot, target_dte,
                 consumer_ids=()):
@@ -106,7 +129,7 @@ class DecisionContractSelector:
             "raw_spot_available_ns": int(decision.value), "raw_spot": float(raw_spot),
             "chain_available_ns": int(decision.normalize().value),
             "consumer_ids": list(consumer_ids),
-            "selection_policy": POLICY_VERSION, "right": right, "target_dte": target_dte,
+            "selection_policy": self.policy, "right": right, "target_dte": target_dte,
             "status": "selected" if contract else "unselected",
             "reason": None if contract else "no_prior_date_contract_in_selection_band",
         }

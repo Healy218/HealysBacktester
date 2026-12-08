@@ -166,7 +166,6 @@
     "opt_tick_trade_vwap_mid_bps",
     "opt_tick_signed_volume_fraction",
     "opt_tick_classified_volume_fraction",
-    "timeframe_1",
     "timeframe_5",
     "timeframe_15",
     "timeframe_30",

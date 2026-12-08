@@ -23,7 +23,8 @@ def validate_coverage_policy(policy):
     return identity(policy)
 
 
-def coverage_panel(history, candidates, events, unresolved, *, policy=None, other_instruments=(), renames=()):
+def coverage_panel(history, candidates, events, unresolved, *, policy=None,
+                   other_instruments=(), renames=(), noncash=()):
     """Reconcile every original record before classifying every history row.
 
     Undated records block every date routed through an involved symbol. Dated
@@ -43,6 +44,23 @@ def coverage_panel(history, candidates, events, unresolved, *, policy=None, othe
         originals[key] = row
     facts = history.set_index(keys)
     consumed, event_days = set(), {}
+    noncash_by_symbol = defaultdict(list)
+    for treatment in noncash:
+        if (treatment.get('treatment') != 'explicit_boundary_exclusion'
+                or not treatment.get('review_identity')
+                or not treatment.get('scoped_symbols')
+                or not treatment.get('replaces')):
+            raise ValueError('Bound explicit noncash exclusion treatment required')
+        if len(treatment['replaces']) != 1:
+            raise ValueError('One original record per noncash treatment required')
+        reference = treatment['replaces'][0]
+        rkey = record_key(reference)
+        if (rkey in consumed or rkey not in originals
+                or reference['record_sha256'] != originals[rkey]['record_sha256']):
+            raise ValueError('Noncash source partition differs')
+        consumed.add(rkey)
+        for symbol in treatment['scoped_symbols']:
+            noncash_by_symbol[symbol].append(treatment)
     for event in events:
         action = price_action(event)
         day = action.effective_at.tz_convert('America/New_York').date().isoformat()
@@ -112,16 +130,25 @@ def coverage_panel(history, candidates, events, unresolved, *, policy=None, othe
         known = pd.notna(row.stock_ticker) and row.source_status in ('observed', 'listed_no_stock_observation')
         blocked = sorted(security_undated.get(row.security_id, set()) | set().union(
             *(dated.get((s, row.source_date), set()) for s in security_symbols.get(row.security_id, set())))) if known else []
+        boundary = []
+        if known:
+            for symbol in security_symbols.get(row.security_id, set()):
+                for treatment in noncash_by_symbol.get(symbol, ()):
+                    effective = treatment.get('effective_date')
+                    if effective is None or str(row.source_date) >= str(effective):
+                        boundary.append(treatment['review_identity'])
         event = event_days.get((row.security_id, row.source_date))
         status = ('unresolved_identity' if not known else 'unresolved_action_records' if blocked
+                  else 'explicit_noncash_boundary_exclusion' if boundary
                   else 'compiled_event_only' if event else 'no_event_not_established')
-        admitted = bool(policy_id and known and not blocked)
+        admitted = bool(policy_id and known and not blocked and not boundary)
         if admitted:
             status = 'compiled_event_with_assumed_coverage' if event else 'assumed_no_event'
         rows.append(dict(security_id=row.security_id, source_date=row.source_date,
             stock_ticker=row.stock_ticker, coverage_status=status, event_id=event,
             identity_event_id=identity_days.get((row.security_id, row.source_date)),
-            unresolved_record_ids=blocked, history_admitted=admitted,
+            unresolved_record_ids=blocked, noncash_treatment_ids=sorted(boundary),
+            history_admitted=admitted,
             coverage_policy_identity=policy_id, completeness_verified=False,
             held_position_admitted=False))
     result = pd.DataFrame(rows)

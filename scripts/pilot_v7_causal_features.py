@@ -155,7 +155,7 @@ def main():
     args = vars(parser.parse_args()); workers = args.pop('workers')
     args['output'].mkdir(parents=True, exist_ok=False)
     with worker_pool(workers, threads=1) as pool:
-        reports = list(pool.map(worker, [(args, m) for m in (1,5,15,30)]))
+        reports = list(pool.map(worker, [(args, m) for m in (5,15,30)]))
     (args['output']/'report.json').write_text(json.dumps(reports, indent=2)+'\n')
     print(json.dumps(reports, indent=2))
 

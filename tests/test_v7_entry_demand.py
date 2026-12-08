@@ -35,7 +35,7 @@ def fixture(tmp_path,*,empty=False):
 
 def test_actual_proposal_demand_reuses_selections_and_exact_causal_windows(tmp_path,monkeypatch):
     store,chain=fixture(tmp_path)
-    kwargs=dict(reserve_bytes=0,expected_timeframes=(1,))
+    kwargs=dict(reserve_bytes=0,expected_timeframes=(5,))
     path=tmp_path/'demand'
     report=build_entry_demand(path,[store],chain,**kwargs)
     demand=EntryDemand(path)
@@ -63,7 +63,7 @@ def test_actual_proposal_demand_reuses_selections_and_exact_causal_windows(tmp_p
                     r=requests[rid]
                     assert r['contract']=='OLD220318C00100000'
                     assert r['end_ns']==proposal['decision_ns']
-                    assert r['start_ns']==proposal['decision_ns']-90_000_000_000
+                    assert r['start_ns']==proposal['decision_ns']-5*60_000_000_000-30_000_000_000
     export=tmp_path/'export'
     exported=demand.export_requests(export)
     assert sum(b['requests'] for b in exported['batches'])==len(requests)
@@ -88,13 +88,13 @@ def test_entry_demand_refuses_unfiltered_or_incomplete_timeframes(tmp_path):
     with pytest.raises(ValueError,match='timeframe'):build_entry_demand(tmp_path/'bad',[store],chain,reserve_bytes=0)
     store.declaration['entry_eligibility']=None
     with pytest.raises(ValueError,match='eligibility'):
-        build_entry_demand(tmp_path/'bad',[store],chain,reserve_bytes=0,expected_timeframes=(1,))
+        build_entry_demand(tmp_path/'bad',[store],chain,reserve_bytes=0,expected_timeframes=(5,))
 
 
 def test_empty_membership_preserves_variant_census_without_capture_requests(tmp_path):
     store,chain=fixture(tmp_path,empty=True)
     path=tmp_path/'demand'
-    report=build_entry_demand(path,[store],chain,reserve_bytes=0,expected_timeframes=(1,))
+    report=build_entry_demand(path,[store],chain,reserve_bytes=0,expected_timeframes=(5,))
     assert report['variants']==20 and report['proposals']==report['requests']==report['feature_links']==0
     demand=EntryDemand(path)
     assert list(demand.request_batches())==[]
