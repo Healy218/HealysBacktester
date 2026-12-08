@@ -332,17 +332,17 @@ def reconcile() -> None:
     h = alpaca_headers()
     c = db()
     today = pd.Timestamp.now(tz=vp.TZ).strftime("%Y-%m-%d")
-    for book, t, ed, eo, xo, status in c.execute(
+    for book, t, ed, eo, xo, pos_status in c.execute(
             "SELECT book, ticker, entry_day, entry_order, exit_order, status FROM positions "
             "WHERE status IN ('pending','exiting')").fetchall():
-        if status == "pending" and eo:
+        if pos_status == "pending" and eo:
             o = get(f"{TRADE}/orders/{eo}", headers=h)
             if o["status"] == "filled":
                 c.execute("UPDATE positions SET status='open', entry_fill=?, qty=? WHERE book=? AND ticker=? AND entry_day=?",
                           (float(o["filled_avg_price"]), float(o["filled_qty"]), book, t, ed))
             elif o["status"] in ("canceled", "expired", "rejected"):
                 c.execute("UPDATE positions SET status='unfilled' WHERE book=? AND ticker=? AND entry_day=?", (book, t, ed))
-        if status == "exiting" and xo:
+        if pos_status == "exiting" and xo:
             o = get(f"{TRADE}/orders/{xo}", headers=h)
             if o["status"] == "filled":
                 c.execute("UPDATE positions SET status='closed', exit_fill=? WHERE book=? AND ticker=? AND entry_day=?",

@@ -119,19 +119,31 @@ def main() -> None:
     today = now.strftime("%Y-%m-%d")
     cal = pd.DataFrame(uv1._get(f"{uv1.TRADE_API}/v2/calendar", h, {"start": args.date or START, "end": today}))
     full = cal[cal.close == "16:00"].date.tolist() if len(cal) else []
-    if today in full and now.strftime("%H:%M") < "13:55":
-        full.remove(today)                     # bars not yet available
+    # Alpaca's free tier refuses SIP bars from the last 15 minutes (HTTP 403), so
+    # today's 13:59 bar is only available from 14:15 ET; earlier runs leave today
+    # for the next run's catch-up.
+    if today in full and now.strftime("%H:%M") < "14:15":
+        full.remove(today)
     done = set(pd.read_csv(LOG).date) if LOG.exists() else set()
     todo = [args.date] if args.date else [d for d in full if d not in done]
-    rows = [r for d in todo for r in record_day(h, d)]
+    rows, failed = [], []
+    for d in todo:                             # one bad day must not block the catch-up
+        try:
+            rows += record_day(h, d)
+        except Exception as e:  # noqa: BLE001
+            failed.append(d)
+            print(f"{d}: not recorded ({type(e).__name__}: {e})")
     if not rows:
-        print("nothing to record"); return
+        print("nothing to record")
+        raise SystemExit(1 if failed else 0)
     LOG.parent.mkdir(parents=True, exist_ok=True)
     new = pd.DataFrame(rows)
     df = pd.concat([pd.read_csv(LOG), new], ignore_index=True) if LOG.exists() else new
     df.drop_duplicates(["date", "ticker"], keep="last").sort_values(["date", "ticker"]).to_csv(LOG, index=False)
     cols = ["date", "ticker", "morning_move_pct", "rule_buys", "stock_move_1130_1330_pct", "call_net_pct", "put_net_pct", "rule_net_pct"]
     print(new[[c for c in cols if c in new]].to_string(index=False))
+    if failed:
+        raise SystemExit(f"not recorded: {', '.join(failed)}")
 
 
 if __name__ == "__main__":
