@@ -1,1 +1,0 @@
-# This directory houses the core logic of the backtesting engine.

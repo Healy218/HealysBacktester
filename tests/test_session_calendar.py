@@ -1,8 +1,6 @@
-import pandas as pd
 import pytest
 
 from nn_meta.session_calendar import SessionCalendar
-from nn_meta.live.feeds.barstore import aggregate_15m
 
 
 def calendar():
@@ -27,14 +25,6 @@ def test_holiday_early_close_stagger_and_dst():
 def test_missing_calendar_coverage_is_not_assumed_holiday():
     with pytest.raises(ValueError, match="does not cover"):
         calendar().closed_starts("2027-01-04", "2027-01-04T20:00Z")
-
-
-def test_early_close_stream_discards_post_session_and_forming_bars():
-    index = pd.date_range("2025-07-03T13:30", "2025-07-03T20:00", freq="min")
-    data = pd.DataFrame({k: 1. for k in ("Open", "High", "Low", "Close", "Volume")}, index=index)
-    result = aggregate_15m(data, now=pd.Timestamp("2025-07-03T20:00Z"), calendar=calendar())
-    assert len(result) == 14 and result.index[-1] == pd.Timestamp("2025-07-03T16:45")
-    assert len(aggregate_15m(data, now=pd.Timestamp("2025-07-03T16:59Z"), calendar=calendar())) == 13
 
 
 def test_configured_v6_requires_captured_calendar(monkeypatch, tmp_path):

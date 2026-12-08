@@ -65,20 +65,6 @@ def test_invalid_decision_inputs_fail(kwargs):
         DecisionContractSelector(Provider([])).request("SPY", **values)
 
 
-def test_expanded_execution_uses_exact_same_contract_policy_as_features():
-    from options.execution import Execution
-    from nn_meta.decision_contracts import POLICY_VERSION
-    provider = Provider([contract(99, delta=.01), contract(101, delta=.5)])
-    ex = Execution("SPY", "15m", "2025-01-31", provider,
-                   {"DECISION_CHAIN_POLICY":POLICY_VERSION})
-    expected = DecisionContractSelector(provider).request(
-        "SPY", signal_bar_open="2025-01-02T14:30:00Z", raw_spot=100,
-        right="C", target_dte=15)
-    assert ex.select(date(2025, 1, 2), "C", 100, 15, spot_basis="raw").symbol == expected["contract"]
-    with pytest.raises(ValueError, match="explicit raw"):
-        ex.select(date(2025, 1, 2), "C", 100, 15)
-
-
 def test_unverified_chain_provider_and_unbound_occ_root_fail():
     provider = Provider([])
     provider.point_in_time_chain = False

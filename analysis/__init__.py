@@ -1,1 +1,0 @@
-# This directory contains modules for analyzing the results of the backtests.

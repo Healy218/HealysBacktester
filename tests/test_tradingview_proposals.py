@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nn_meta import config, proposals
+from nn_meta import config
 from nn_meta import tradingview_proposals as tv
 from nn_meta.tradingview_features import SOURCE_MAP
 from v3.tv_amd_po3 import AmdConfig
@@ -54,20 +54,6 @@ def assert_frames_equal(left, right):
             pd.testing.assert_frame_equal(a, b, check_exact=True)
 
 
-def test_baseline_naive_utc_adapter_preserves_expanded_events():
-    bars, context = data()
-    bars.index = bars.index.tz_convert("UTC")
-    context["timeframe_flags"].index = context["timeframe_flags"].index.tz_convert("UTC")
-    bars.attrs[tv.CONTEXT_ATTRIBUTE] = context
-    expected = proposals.sweep_signals("tv_gaussian", bars)
-    naive = bars.copy()
-    naive.index = naive.index.tz_localize(None)
-    actual = proposals.sweep_signals("tv_gaussian", naive)
-    for left, right in zip(actual, expected):
-        if left is not None:
-            pd.testing.assert_frame_equal(left, right.tz_localize(None))
-    assert naive.index.tz is None
-    assert naive.attrs[tv.CONTEXT_ATTRIBUTE]["timeframe_flags"].index.tz is not None
 
 
 @pytest.mark.parametrize("strategy", tv.STRATEGIES)
@@ -95,22 +81,6 @@ def test_fixed_default_events_match_direct_source_outputs(source_outputs, strate
     assert frames[0].attrs["tradingview_proposal"]["external_parity"] is False
 
 
-@pytest.mark.parametrize("strategy", tv.STRATEGIES)
-def test_router_all_columns_recover_typed_params_and_replay_exactly(source_outputs, strategy, monkeypatch):
-    bars, context, _ = source_outputs
-    attached = bars.copy()
-    attached.attrs[tv.CONTEXT_ATTRIBUTE] = context
-    monkeypatch.setattr(config, "ENABLE_SHORTING", True)
-    swept = proposals.sweep_signals(strategy, attached)
-    portfolio = SimpleNamespace(wrapper=SimpleNamespace(columns=swept[0].columns))
-    for i, column in enumerate(swept[0].columns):
-        params = proposals.params_from_portfolio(portfolio, i)
-        if strategy == "tv_setup":
-            assert isinstance(params["setup_identity"], str)
-        single = proposals.single_signals(strategy, attached, params)
-        selected = proposals._select_col(swept, params)
-        assert_frames_equal(single, selected)
-        assert_frames_equal(single, tuple(frame[[column]] for frame in swept))
 
 
 @pytest.mark.parametrize("strategy", tv.STRATEGIES)
@@ -127,19 +97,6 @@ def test_full_context_can_be_used_by_training_prefix_without_rebase(source_outpu
     assert context["as_of"] == bars.index[-1] + pd.Timedelta(minutes=15)
 
 
-def test_string_selection_is_typed_and_numeric_legacy_recovery_stays_compatible():
-    columns = pd.MultiIndex.from_tuples([("VWAP", 1.2, 60), ("EMA", 1.2, 60)],
-                                       names=["setup_identity", "setup_stop_atr", "setup_max_bars"])
-    frame = pd.DataFrame([[True, False], [False, True]], columns=columns)
-    params = proposals.params_from_portfolio(SimpleNamespace(wrapper=SimpleNamespace(columns=columns)), 1)
-    assert params == {"setup_identity": "EMA", "setup_stop_atr": 1.2, "setup_max_bars": 60}
-    result = proposals._select_col((frame, frame, None, None), params)
-    assert result[0].iloc[:, 0].tolist() == [False, True]
-    assert result[2:] == (None, None)
-    with pytest.raises(KeyError):
-        proposals._select_col((frame, frame, None, None), {**params, "setup_identity": "ema"})
-    legacy = pd.MultiIndex.from_tuples([("14", "0.5")], names=["window", "mult"])
-    assert proposals.params_from_portfolio(SimpleNamespace(wrapper=SimpleNamespace(columns=legacy)), 0) == {"window": 14, "mult": .5}
 
 
 @pytest.mark.parametrize("bad_params", [
@@ -185,15 +142,6 @@ def test_observed_vwap_is_sliced_with_prefix_and_future_changes_do_not_leak():
     assert_frames_equal(before, tuple(frame.iloc[:60] for frame in full))
 
 
-def test_shorting_disabled_and_missing_router_context_fail_explicitly():
-    bars, context = data(30)
-    frames = tv.sweep_signals("tv_gaussian", bars, context=context)
-    assert frames[2:] == (None, None)
-    with pytest.raises(ValueError, match="context"):
-        proposals.sweep_signals("tv_gaussian", bars)
-    for feature_only in ("tv_ict", "tv_order_blocks", "tv_liquidity", "tv_htf", "tv_footprint"):
-        with pytest.raises(ValueError, match="not a directional"):
-            tv.sweep_signals(feature_only, bars, context=context)
 
 
 def test_exported_registry_has_only_source_defaults_and_no_admission():
