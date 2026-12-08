@@ -37,6 +37,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 from nn_meta import universe_pit as up  # noqa: E402
+from nn_meta.universe_pit import TEST_ROOTS, apply_aliases  # noqa: E402,F401
 from nn_meta.v8_parallel import autosize_workers  # noqa: E402
 
 STORE = Path("/run/media/healy/MRHA/HealysBacktester/sealed-v7-payloads-20260929")
@@ -133,32 +134,6 @@ def weekday_gaps(days: list[str]) -> list[str]:
 # OPRA/OCC test roots seen in the 2021+ day files. They trade every few days
 # with synthetic size and ranked ~116-213 in 2021-12..2022-06 before this
 # exclusion. None appears in the V3 window's membership.
-TEST_ROOTS = frozenset({
-    "ATEST", "BPX", "CBO", "CBX", "CTEST", "IBO", "MTEST", "NTEST", "PTEST",
-    "TESTY", "ZAZZT", "ZBZZT", "ZEXIT", "ZJZZT", "ZTEST", "ZVZZT", "ZZK", "ZZZ",
-})
-
-
-def apply_aliases(daily: pd.DataFrame, aliases: dict[str, str],
-                  rekeys: list[tuple[str, str, str]] = ()) -> pd.DataFrame:
-    """V8-local root hygiene applied before reconstitution, so the shared
-    TICKER_ALIASES (and the frozen V3 artifacts) stay untouched:
-    drop test roots; rekey (root, before-date, new) for a symbol that
-    belonged to a different issuer before a rename seam; then map OLD→NEW
-    renames (chains resolved, e.g. VIAC→PARA→PSKY)."""
-    d = daily[~daily["root"].isin(TEST_ROOTS)].copy()
-    for root, before, new in rekeys:
-        hit = (d["root"] == root) & (d["date"] < before)
-        d.loc[hit, "root"] = new
-    if aliases:
-        def resolve(r: str) -> str:
-            seen = set()
-            while r in aliases and r not in seen:
-                seen.add(r)
-                r = aliases[r]
-            return r
-        d["root"] = d["root"].map(lambda r: resolve(r) if r in aliases else r)
-    return d  # same-date duplicates are summed by universe_pit._ticker_daily
 
 
 def overlap_check(membership: pd.DataFrame) -> list[dict]:

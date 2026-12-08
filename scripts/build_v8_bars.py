@@ -32,9 +32,7 @@ Run under a memory cap:
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
-import os
 import re
 import sqlite3
 import sys
@@ -81,12 +79,6 @@ REPAIR_FRACTION = 0.5
 
 _BAR_RE = re.compile(r"data_v7/([^/]+)/stock_1m/(raw|all)/([^/]+)/(\d{4})/[^/]+/bars\.parquet$")
 
-_spec = importlib.util.spec_from_file_location(
-    "build_v8_universe_pit", REPO / "scripts" / "build_v8_universe_pit.py")
-_pit = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_pit)
-
-
 # ── identity: which source ticker serves each (pool ticker, date) ────────────
 
 def source_by_date(pool: set[str]) -> tuple[list[str], dict[str, dict[str, str]]]:
@@ -97,8 +89,8 @@ def source_by_date(pool: set[str]) -> tuple[list[str], dict[str, dict[str, str]]
         ["root", "date", "opt_dollar_vol"]]
     days = sorted(daily["date"].unique())
     daily["source"] = daily["root"]
-    d = _pit.apply_aliases(daily, report["aliases"],
-                           [tuple(r) for r in report["rekeys"]])
+    d = up.apply_aliases(daily, report["aliases"],
+                         [tuple(r) for r in report["rekeys"]])
     d["ticker"] = d["root"].map(up.root_to_ticker)
     d = d[d["ticker"].isin(pool)]
     # rekeyed rows carry the new key as root but their source is the old

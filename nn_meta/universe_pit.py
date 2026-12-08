@@ -413,3 +413,33 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+# ── V8 root hygiene (moved from scripts/build_v8_universe_pit.py, 2026-12-08) ──
+
+TEST_ROOTS = frozenset({
+    "ATEST", "BPX", "CBO", "CBX", "CTEST", "IBO", "MTEST", "NTEST", "PTEST",
+    "TESTY", "ZAZZT", "ZBZZT", "ZEXIT", "ZJZZT", "ZTEST", "ZVZZT", "ZZK", "ZZZ",
+})
+
+
+def apply_aliases(daily: pd.DataFrame, aliases: dict[str, str],
+                  rekeys: list[tuple[str, str, str]] = ()) -> pd.DataFrame:
+    """V8-local root hygiene applied before reconstitution, so the shared
+    TICKER_ALIASES (and the frozen V3 artifacts) stay untouched:
+    drop test roots; rekey (root, before-date, new) for a symbol that
+    belonged to a different issuer before a rename seam; then map OLD→NEW
+    renames (chains resolved, e.g. VIAC→PARA→PSKY)."""
+    d = daily[~daily["root"].isin(TEST_ROOTS)].copy()
+    for root, before, new in rekeys:
+        hit = (d["root"] == root) & (d["date"] < before)
+        d.loc[hit, "root"] = new
+    if aliases:
+        def resolve(r: str) -> str:
+            seen = set()
+            while r in aliases and r not in seen:
+                seen.add(r)
+                r = aliases[r]
+            return r
+        d["root"] = d["root"].map(lambda r: resolve(r) if r in aliases else r)
+    return d  # same-date duplicates are summed by universe_pit._ticker_daily

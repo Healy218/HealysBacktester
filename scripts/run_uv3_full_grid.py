@@ -24,11 +24,9 @@ import numpy as np
 import pandas as pd
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO))
 
-import run_uv1_midday_fade as uv1  # noqa: E402
-import run_uv2_hour_scan as uv2  # noqa: E402
+from nn_meta import uv1, uv2  # noqa: E402
 
 SPEC = REPO / "docs" / "specs" / "UV3_FULL_GRID_PREREG_20261011.json"
 CACHE = uv1.CACHE

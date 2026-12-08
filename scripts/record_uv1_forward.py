@@ -24,10 +24,9 @@ import pandas as pd
 from dotenv import load_dotenv
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO))
 
-import run_uv1_midday_fade as uv1  # noqa: E402
+from nn_meta import uv1  # noqa: E402
 
 START = "2026-10-12"
 LOG = uv1.CACHE / "forward" / "uv1_forward.csv"
